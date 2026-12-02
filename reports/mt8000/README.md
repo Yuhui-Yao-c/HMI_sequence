@@ -1,6 +1,38 @@
 # MT8000 工程解析与问题定位
 
-本次用 DSH Web 0.2.2-rc.5 和仓库内的 `dsh-plc-decode` 0.3.1 解析了 `source/mt8000/project`。工程取自提交 `5e9d241`，共 17,757,107 字节，SHA-256 为 `a6358a1e2cba23a4e8c9052578bb298e841b5d7f6c46af42435bb42b7198560e`。输入是威纶通编译运行文件，测试使用内容相同的 `.exob` 副本。[被测工程](../../source/mt8000/project)
+最初用 DSH Web 0.2.2-rc.5 和仓库内的 `dsh-plc-decode` 0.3.1 解析了 `source/mt8000/project`。工程取自提交 `5e9d241`，共 17,757,107 字节，SHA-256 为 `a6358a1e2cba23a4e8c9052578bb298e841b5d7f6c46af42435bb42b7198560e`。输入是威纶通编译运行文件，测试使用内容相同的 `.exob` 副本。[被测工程](../../source/mt8000/project)
+
+## 0.3.2-hmi.1 修复结果
+
+本版本直接读取仓库中的无扩展名编译工程。DSH 的统一工具、威纶通专用工具和 `/hmi-decode` 命令共用威纶通解码器。原来的 0.3.1 对账结果留在下方供比较。
+
+| 内容 | 从本工程解出的结果 | 核验依据 |
+| --- | ---: | --- |
+| 具名窗口 | 474 | 以 WINAME 编号区分 465 种名称。WINDOW 包含全部 474 个具名窗口和另外两个系统窗口。 |
+| 窗口内记录 | 32,285 | 逐个遍历 476 个 WI 的声明条数和记录字节长度，末端恰好到达 HANDLE。包括系统配置、事件和可见控件。 |
+| 有窗口归属的文字对象 | 8,697 | TX 直接引用文字句柄。另有 3,549 个非事件文字对象的窗口归属待确认。 |
+| 已配置事件 | 4,580 | 每一条 EL 的句柄引用都落在独立识别的事件文本块中，且条数与 EVENT_LOG 一致。4,076 条带编号，4,075 条同时带分类。 |
+| 文字库条目 | 95 | 逐条核对双状态原文，含使用 249、248 字节的长状态。 |
+| 首组 PLC 标签 | 7,342 | 按 TG 中的名称长度、索引和类型码读取。 |
+| 已核实控件标签引用 | 24,553 | 每一处均可从窗口编号、控件偏移追到标签索引、类型和名称。一个控件可有多个字段。 |
+
+### 步序诊断窗口
+
+| 窗口编号 | 窗口名称 | 数值控件直接引用的 PLC 基标签 |
+| ---: | --- | --- |
+| 113 | 步序诊断 | 30 个引用 `Application.MachineOpen.HMI_EQ.Init_Steps`。另各有一个引用 `Application.CATL.SeqenceMonitor[0].TimeDone` 和 `TimeActive`。 |
+| 1203 | 步序诊断2 | 41 个引用 `Application.MachineOpen.HMI_EQ.Process_steps`。 |
+| 1204 | 步序诊断3 | 12 个引用 `Application.MachineOpen.HMI_EQ.Process_steps`。 |
+
+16 号表的“控件偏移”和“标签索引偏移”支持逐项回查。现已核验 NE、BL、TS、WL 和 EL 五类记录中的已知标签字段。这里的数量是基标签引用；数组元素及读写方向尚待进一步取证。PLC 的运行步值和跳转次序需要 PLC 源码或 Trace。
+
+### 运行与导出核验
+
+在 DSH Web 0.2.2-rc.5 的 Bash 和 PowerShell 7.7.0 执行器里，分别调用 `/hmi-decode`、`hmi-decode`、`ebpro-decode`。会话工作区和宿主启动目录不同，输入使用仓库相对路径。六次解码产生的 11 个文件逐字节一致。
+
+在会话 `session-647aba47-90e5-44dc-83f5-bc716bd74694` 中，本地 Qwen3-4B-Instruct-2507 加载 `/hmi-decode-workflow`，实际调用 `hmi-decode` 和 `read`。两次工具调用成功，模型从报告读回的五项统计与 JSON 一致，会话以 `completed` 结束。
+
+独立核验程序从工程重新读取全部 23,748 条已导出的文本状态，检查其内容、语言槽和字节偏移。8 张 TSV 均可逐行还原字段。文字对象表的 19,168 条记录占 19,168 个物理数据行，事件表的 4,580 条记录占 4,580 行。换行、制表符和反斜线在 TSV 内转义，JSON 保留工程原文。
 
 ## 工程中需要核对的报警文字
 
@@ -11,7 +43,7 @@
 
 这 10 条提示足以让操作员对排查对象产生歧义。是否共用传感器、正确点位是哪一个，还要核对 PLC 报警触发逻辑和电气 I/O 表。4589 的正确分类也要由工程方确认。
 
-## 工作流输出与原文件对账
+## 0.3.1 原始输出与原文件对账
 
 | 项目 | DSH 原始输出 | 从同一文件独立核验 |
 | --- | --- | --- |
@@ -23,18 +55,18 @@
 
 4,580 条是工程内的事件配置文本，包含“备用”等条目。4,076 条以数字编号开头，其中 4,075 条同时具有分类码和类别。设备运行中的报警次数需要查运行日志。
 
-## 代码原因与修复顺序
+## 0.3.1 问题定位记录
 
-1. **从窗口目录和标签段取数。** 当前画面规则要求 `HA 14 08` 标志并满足宽高阈值，本文件连该标志都没有。调低宽高阈值仍然得不到窗口。窗口应按编号建表，同名窗口应分别保留。现有格式说明还写着编译产物没有可读标签表，与本样本的 `TAG_DATA` 段相冲突。窗口、标签各自有证据，当前仍缺少把某个窗口控件连接到具体标签的引用。[画面判定](../../workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L173-L188) · [格式说明](../../workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L260-L264)
-2. **按事件段核对报警归属。** 解码器把所有类型码 `0x0401` 的可读对象列为报警。相同类型码也用于按钮和生产统计标签。应优先使用工程的事件结构和数量核对，再从事件文本补充编号和分类。要求每条都带分类会漏掉 4589 及无编号条目。[对象分类](../../workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L190-L205)
-3. **修正文字库停止条件和多行导出。** 当前代码遇到任一状态超过 200 字节就提前结束，也没有对账段头条数。读取时应验证每条记录的实际边界，并比较声明数量和已读数量。导出表格时应处理字段中的换行。[文字库读取](../../workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L82-L99) · [TSV 写入](../../workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L222-L236)
+1. **从窗口目录和标签段取数。** 当前画面规则要求 `HA 14 08` 标志并满足宽高阈值，本文件连该标志都没有。调低宽高阈值仍然得不到窗口。窗口应按编号建表，同名窗口应分别保留。现有格式说明还写着编译产物没有可读标签表，与本样本的 `TAG_DATA` 段相冲突。窗口、标签各自有证据，当前仍缺少把某个窗口控件连接到具体标签的引用。[画面判定](https://github.com/Yuhui-Yao-c/HMI_sequence/blob/962c0154be5d85d0a499145e166c04f97bd497aa/workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L173-L188) · [格式说明](https://github.com/Yuhui-Yao-c/HMI_sequence/blob/962c0154be5d85d0a499145e166c04f97bd497aa/workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L260-L264)
+2. **按事件段核对报警归属。** 解码器把所有类型码 `0x0401` 的可读对象列为报警。相同类型码也用于按钮和生产统计标签。应优先使用工程的事件结构和数量核对，再从事件文本补充编号和分类。要求每条都带分类会漏掉 4589 及无编号条目。[对象分类](https://github.com/Yuhui-Yao-c/HMI_sequence/blob/962c0154be5d85d0a499145e166c04f97bd497aa/workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L190-L205)
+3. **修正文字库停止条件和多行导出。** 当前代码遇到任一状态超过 200 字节就提前结束，也没有对账段头条数。读取时应验证每条记录的实际边界，并比较声明数量和已读数量。导出表格时应处理字段中的换行。[文字库读取](https://github.com/Yuhui-Yao-c/HMI_sequence/blob/962c0154be5d85d0a499145e166c04f97bd497aa/workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L82-L99) · [TSV 写入](https://github.com/Yuhui-Yao-c/HMI_sequence/blob/962c0154be5d85d0a499145e166c04f97bd497aa/workflows/dsh-automation-inspector/assets/ebpro-decode.mjs#L222-L236)
 
 ## 复现
 
-从仓库根目录按 [DSH 运行说明](../../README.md#用-dsh-web-读取当前工程) 生成 `local-run/result/`，然后运行下面的命令。复核脚本使用 Python 3 标准库，将 DSH 的七份原始输出、窗口和文字库全表、PLC 标签首组、事件块内外的文本，以及 11 条需要复核的报警原文写入压缩包。
+按[仓库运行说明](../../README.md#用-dsh-web-读取当前工程)生成 `local-run/result/`。在仓库根目录运行下列命令，用 Python 标准库独立读取原文件，将解码明细、核验结果及 11 条待复核报警原文写入压缩包。
 
 ```sh
 python reports/mt8000/verify.py source/mt8000/project local-run/result local-run/MT8000_HMI_解析与核验.zip
 ```
 
-本次实跑由本地 Qwen3-4B-Instruct-2507 经 DSH 加载 `/hmi-decode-workflow`，依次调用 `hmi-decode` 和 `read`，会话正常完成。会话编号为 `session-daff4cbc-42b1-4a91-8f2c-b474be7a8b12`。复核脚本逐条对回了全部 7,451 条 DSH 文本记录的文件偏移。段边界和事件块识别依据本样本校验，其他工程需要各自验证。[复核脚本](verify.py)
+[复核脚本](verify.py)也支持对历史 0.3.1 输出进行对账。第一次会话编号为 `session-daff4cbc-42b1-4a91-8f2c-b474be7a8b12`，当时核对了 7,451 条文本记录。

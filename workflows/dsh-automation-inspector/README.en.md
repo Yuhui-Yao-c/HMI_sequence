@@ -27,7 +27,7 @@ Read PLC project files directly inside [DeepSeek Harness](https://github.com/dee
 | `.fsprj` or a folder containing `HMI\Frame` | Flexem FStudio | Screens / controls / control addresses (from `HMI\System\fs2.s3db` and `Bin\fshmi.bin`) |
 | `.nbp` | Omron NB-Designer | Screens / controls / addresses (XML) |
 | `.mcp` / `.mcgs` | MCGS / LSTP Studio | Screens / tags / alarms / strategies (Access database) |
-| `.emtp` / `.exob` | Weintek EasyBuilder Pro | Screens / text objects / alarm events / text library (the `.emtp` body is encrypted; the plugin reads the compiled `.exob` of the same project) |
+| `.emtp` / `.exob` / `mt8000/project` | Weintek EasyBuilder Pro | Compiled windows, controls, text resources, events, text library, first tag group and indexed control references |
 | `.dpa` | Delta DIAScreen | Screens / elements / states / address bindings / texts / picture bank / embedded SQLite database (container = BMP thumbnail + gzip, body is XOR-ed INI) |
 
 ## Install
@@ -65,9 +65,9 @@ Restart DSH afterwards. The plugin has no npm runtime dependencies.
 | `smart-conflict` | Address conflicts: overlaps (real / suspected / registered only) and fragmented free space |
 | `smart-diff-project` | SMART project diff: block list, call chain, I/O references, symbol table |
 | `codesys-diff-project` | CoDeSys project diff: POU list, real logic changes, whitespace, string table, object table |
-| `hmi-decode` | HMI unified entry: identifies `.hmismart` / `.fsprj` / `.nbp` / `.mcp` / `.emtp` / `.exob` / `.dpa` and processes it (`.hmismart` via database direct read) |
+| `hmi-decode` | HMI unified entry: identifies `.hmismart` / `.fsprj` / `.nbp` / `.mcp` / `.emtp` / `.exob` / `mt8000/project` / `.dpa` and processes it (`.hmismart` via database direct read) |
 | `hmi-diff-project` | HMI project diff for two `.hmismart` files: start screen, screen records, screen names, companion files |
-| `ebpro-decode` | Weintek EasyBuilder Pro: decode screens / text objects / alarm events / text library from the compiled `.exob` |
+| `ebpro-decode` | Weintek EasyBuilder Pro: decode screens / text objects / alarm events / text library from the compiled `.exob` / `mt8000/project` |
 | `ladder-auto` | Auto ladder: read a `.smart` project and render box-style text ladders per block/network (`block`, `net`) |
 | `ladder-dvp` | Delta `.dvp` → text ladder, optionally limited to a line range |
 | `ladder-from-stl` | Statement list (STL) → text ladder plus a mechanical explanation per network |
@@ -89,7 +89,7 @@ Restart DSH afterwards. The plugin has no npm runtime dependencies.
 | `/smart-conflict <.smart>` | Address conflict audit |
 | `/smart-ladder <.smart> [address]` | Element-level read/write judgement |
 | `/smart-lad <.smart> [block] [network]` | Ladder reconstruction (LAD instruction sequence) |
-| `/hmi-decode <.hmismart / .fsprj / .nbp / .mcp / .emtp / .exob / .dpa> [outDir]` | HMI project decode |
+| `/hmi-decode <.hmismart / .fsprj / .nbp / .mcp / .emtp / .exob / mt8000/project / .dpa> [outDir]` | HMI project decode |
 | `/hmi-diff <old .hmismart> <new .hmismart>` | HMI project diff |
 | `/ladder on\|off\|status` | Ladder switch (off by default; takes effect immediately) |
 | `/ladder-auto <.smart> [block] [net] [out.txt]` | Render a `.smart` project |
@@ -110,7 +110,7 @@ By default the plugin writes to `解码归档/<project folder name>/` in the **w
 | `.hmismart` | `HMI解码报告.md`, `00-格式说明.md`, `10-画面.tsv`, `11-元件.tsv`, `12-文本.tsv`, `13-变量.tsv`, `14-对象类型.tsv`, `15-屏上文本.tsv`; binary-scan output when no LocalDB |
 | `.fsprj` | `画面.tsv`, `控件.tsv`, `控件地址.tsv`, `变量.tsv` |
 | `.nbp` / `.mcp` | `解码报告.md` plus screen/control (or tag/alarm/strategy) JSON |
-| `.emtp` / `.exob` | `HMI解码/HMI解码报告.md` + `00-格式说明.md`, `10-画面.tsv`, `11-文字对象.tsv`, `12-报警事件.tsv`, `13-文字库.tsv`, `08-统计.json` |
+| `.emtp` / `.exob` / `mt8000/project` | `HMI解码报告.md`, `00-格式说明.md`, `08-统计.json`, `10-画面.tsv`, `11-文字对象.tsv`, `12-报警事件.tsv`, `13-文字库.tsv`, `14-PLC标签.tsv`, `15-窗口控件.tsv`, `16-控件标签引用.tsv`, `17-待核对事件.tsv` |
 | `.dpa` | `HMI解码报告.md`, `08-统计.json`, `10-画面.tsv`, `11-元件.tsv`, `12-状态.tsv`, `13-地址表.tsv`, `14-文字.tsv`, `15-变量映射.tsv`, `16-地址引用明细.tsv`, `17-内嵌库.tsv`, `18-二进制清单.tsv`, `19-口令与权限.tsv`, `20-图片/`, `30-宏/`, `90-全量记录.jsonl` |
 
 ### Ladder rendering (off by default)
@@ -133,7 +133,7 @@ The smart `记录.json` is the input of the analysis tools (address usage, varia
 ## Known limits
 
 - HMI projects: `.hmismart` is a SQL Server database file; the screen / object / text attribution chain comes from joining its tables. Without a local LocalDB, decoding falls back to a binary scan that yields only object names and unattributed texts. Sibling `{{GUID}}.data` (ES2RT stream) still adds tag names, control names and binding candidates. Without tags, a FStudio project keeps control addresses only in the action table of `Bin\fshmi.bin`. MCGS decoding needs a sample to verify against.
-- Weintek EasyBuilder Pro: the `.emtp` body is compressed and encrypted, so only the compiled `.exob` of the same project can be read; the tables reflect the project **at compile time** (recompile first if the project changed). The compiled output carries only the source language, no translations. Screen membership is inferred from object-stream segments; x/y/w/h in the tables are text-box metrics, not screen coordinates.
+- Weintek EasyBuilder Pro reads the compiled project, including extensionless MT8000 runtime files and compiled companions of .emtp projects. Supported layouts resolve windows through WINAME/WINDOW, text through TX resource handles and events through EL references checked against EVENT_LOG. Results identify legacy title-based assignments and include text metrics, PLC base tags and reference offsets.
 - Delta DIAScreen: element `Type` / `SubType` are widget type codes with no published table, so the tools judge usage from addresses and texts instead of naming them. Pictures are element bitmaps, not screen captures (assembling the full screen from element coordinates is out of scope).
 - Pin-level arguments of library call boxes (e.g. Slave / RW / Addr / Count / DataPtr of MBUS_MSG) cannot be decoded; the tools say so instead of guessing.
 - Encrypted or specially compressed projects may fail to decode; the decoder reports an error rather than a half-true result.

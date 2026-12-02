@@ -16,9 +16,10 @@
  * 只读源工程；产物按各自约定落 「<工作区>\解码归档\<工程名>\HMI解码\」或「<工程目录>\解码归档\」。
  */
 
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { mt8000Project, compiledInDirectory } from './assets/ebpro-input.mjs'
 import { BUNDLED_SKILL_RANK } from '@deepseek-ai/dsh-skill'
 
 
@@ -84,10 +85,11 @@ function policyOf(ctx, agent) {
 }
 
 /** 前台跑一段 shell 命令，返回 { out, err, exitCode }。 */
-async function runShell(ctx, command, workdir, signal, exec) {
+async function runShell(ctx, command, workdir, signal, exec, stdin) {
   const policy = policyOf(ctx, exec?.agent)
   const spec = ctx.shell.resolve({
     command,
+    ...(stdin === undefined ? {} : { stdin }),
     workdir,
     timeoutMs: TIMEOUT_MS,
     ...policy ? { sandboxPolicy: policy } : {},
@@ -104,7 +106,13 @@ async function runShell(ctx, command, workdir, signal, exec) {
 /** 跑一个 Node 脚本（本插件 assets 里的 .mjs），失败抛错。 */
 async function runNode(ctx, script, argv, workdir, signal, exec) {
   if (!existsSync(script)) throw new Error(`插件资源缺失: ${script}`)
-  const { out, err, exitCode } = await runShell(ctx, `& node ${psq(script)} ${argv.map(psq).join(' ')}`, workdir, signal, exec)
+  // Pass paths as data, so Bash and PowerShell use the same command.
+  const input = [
+    "import { pathToFileURL } from 'node:url'",
+    'process.argv = [process.execPath, ...' + JSON.stringify([script, ...argv]) + ']',
+    'await import(pathToFileURL(process.argv[1]).href)',
+  ].join('\n')
+  const { out, err, exitCode } = await runShell(ctx, 'node --input-type=module -', workdir, signal, exec, input)
   if (exitCode !== 0) throw new Error(`脚本退出码 ${exitCode}\n${err || out || '(无输出)'}`)
   return out
 }
@@ -131,6 +139,12 @@ function identify(file) {
   // 台达 DIAScreen：扩展名 .dpa（容器 = BMP 缩略图 + gzip）
   if (low.endsWith('.dpa')) return { kind: 'dpa', abs }
   if (existsSync(join(abs, 'HMI', 'Frame'))) return { kind: 'fstudio', project: abs }
+  if (mt8000Project(abs)) return { kind: 'ebpro', abs }
+  if (statSync(abs).isDirectory()) {
+    const exob = compiledInDirectory(abs)
+    if (exob) return { kind: 'ebpro', abs: exob }
+    throw new Error(`目录中找不到可识别的 HMI 工程: ${file}`)
+  }
   const head = readFileSync(abs).subarray(0, 4)
   if (head.length === 4 && head[0] === 0x01 && head[1] === 0x0F && head[2] === 0x00 && head[3] === 0x00) {
     return { kind: 'hmismart', abs }
@@ -245,13 +259,13 @@ async function decodeFstudio(ctx, fileOrDir, outDirArg, exec) {
  * 默认产物落「<工作区>\解码归档\<工程名>\HMI解码\」。只读源文件。
  */
 async function decodeEbpro(ctx, file, outDirArg, exobArg, exec) {
-  const abs = resolve(file)
-  const target = outDirArg ? resolve(outDirArg) : join(defaultArchiveDir(abs, sessionBase(exec?.agent)), 'HMI解码')
-  mkdirSync(target, { recursive: true })
+  const base = sessionBase(exec?.agent)
+  const abs = resolve(base, file)
+  const target = outDirArg ? resolve(base, outDirArg) : join(defaultArchiveDir(abs, base), 'HMI解码')
   const argv = [abs, target]
-  if (exobArg) argv.push('--exob', resolve(exobArg))
-  const out = await runNode(ctx, SCRIPT_EBPRO_DECODE, argv, dirname(target), exec?.signal, exec)
-  return `${out}\n产物目录: ${target}\n先读 HMI解码报告.md；原始表在 10-画面.tsv / 11-文字对象.tsv / 12-报警事件.tsv / 13-文字库.tsv。`
+  if (exobArg) argv.push('--exob', resolve(base, exobArg))
+  const out = await runNode(ctx, SCRIPT_EBPRO_DECODE, argv, base, exec?.signal, exec)
+  return `${out}\n产物目录: ${target}\n窗口、事件和 PLC 标签引用见 10、12、16 号表，解析依据见 08-统计.json。`
 }
 
 /**
@@ -271,7 +285,7 @@ async function decodeDpa(ctx, file, outDirArg, exec) {
 const SKILLS = [
   {
     name: 'hmi-decode-workflow',
-    description: '触摸屏工程读取工作流：.hmismart 全解（画面/变量/连接）与新旧差异、.dpa 台达 DIAScreen 解码、.srt 项目文本旁路读法。接触摸屏（HMI）工程任务时加载。',
+    description: '触摸屏工程读取工作流：威纶通 MT8000 编译工程解码、.hmismart 全解（画面/变量/连接）与新旧差异、.dpa 台达 DIAScreen 解码、.srt 项目文本旁路读法。接触摸屏（HMI）工程任务时加载。',
     file: 'hmi-decode-workflow.md',
   },
 ]
@@ -286,55 +300,58 @@ const TEXT_OUTPUT = {
   render: (_args, value) => [{ type: 'text', text: value.text }],
 }
 
+async function decodeHmi(ctx, args, exec) {
+  const file = typeof args.file === 'string' ? args.file.trim() : ''
+  if (!file) throw new Error('参数 file 不能为空')
+  const base = sessionBase(exec?.agent)
+  const outDir = typeof args.outDir === 'string' && args.outDir.trim() ? resolve(base, args.outDir.trim()) : undefined
+  const { kind, abs, project } = identify(resolve(base, file))
+  if (kind === 'hmismart') {
+    const result = await decodeHmismart(ctx, abs, outDir, base, exec?.signal, exec)
+    return { ok: true, text: `已解码完成（类型: hmismart / WinCC flexible SMART 触摸屏工程）:\n${result.text}` }
+  }
+  if (kind === 'mcgs' || kind === 'nb') {
+    // 两个组态工程解码器：脚本自己写「解码报告.md + 结构化 json」到 outDir
+    const script = join(ASSETS_DIR, kind === 'mcgs' ? 'mcgs-decode.mjs' : 'nb-decode.mjs')
+    const target = outDir || join(defaultArchiveDir(abs, base), 'HMI解码')
+    mkdirSync(target, { recursive: true })
+    const out = await runNode(ctx, script, [abs, target], dirname(target), exec?.signal, exec)
+    return {
+      ok: true,
+      text: `已解码完成（类型: ${kind === 'mcgs' ? 'mcgs / MCGS·LSTP 组态工程（Access 库）' : 'nb / NB-Designer 工程（XML）'}）:\n${out}\n产物目录: ${target}`,
+    }
+  }
+  if (kind === 'ebpro') {
+    const text = await decodeEbpro(ctx, abs, outDir, undefined, exec)
+    return { ok: true, text: `已解码完成（类型: ebpro / 威纶通 EasyBuilder Pro）:\n${text}` }
+  }
+  if (kind === 'dpa') {
+    const text = await decodeDpa(ctx, abs, outDir, exec)
+    return { ok: true, text: `已解码完成（类型: dpa / 台达 DIAScreen）:\n${text}` }
+  }
+  const tables = await decodeFstudio(ctx, project, outDir, exec)
+  return {
+    ok: true,
+    text: `FStudio 工程（类型: fstudio / Flexem FStudio）:\n${tables.text}\n产物目录: ${tables.target}`,
+  }
+}
+
 export function registerHmi(ctx) {
   // ── 工具一：触摸屏工程统一入口（.hmismart 解码 / FStudio 画面·控件·地址表）──
   ctx.tools.register({
     name: 'hmi-decode',
-    description: '触摸屏/组态（HMI）工程统一入口：.hmismart（西门子 WinCC flexible SMART）→ 画面/变量/连接；.fsprj 或含 HMI\\Frame 的 FStudio 工程目录 → 画面/控件/控件地址表；.nbp（欧姆龙 NB-Designer，XML）→ 画面/控件/地址；.mcp / .mcgs（MCGS·LSTP Studio，Access 库）→ 画面/变量/报警/策略；.emtp / .exob（威纶通 EasyBuilder Pro）→ 画面/文字对象/报警事件/文字库（读编译产物）；.dpa（台达 DIAScreen）→ 画面/元件/状态/地址/文字/图片/内嵌 SQLite 库。用户提供触摸屏或组态工程文件、要求读取/理解/核对其内容时调用。只读，不改动工程文件。PLC 工程请用 plc-decode。',
+    description: '触摸屏/组态（HMI）工程统一入口：.hmismart（西门子 WinCC flexible SMART）→ 画面/变量/连接；.fsprj 或含 HMI\\Frame 的 FStudio 工程目录 → 画面/控件/控件地址表；.nbp（欧姆龙 NB-Designer，XML）→ 画面/控件/地址；.mcp / .mcgs（MCGS·LSTP Studio，Access 库）→ 画面/变量/报警/策略；.emtp / .exob / mt8000/project（威纶通）→ 窗口、文字、事件、控件和 PLC 标签引用；.dpa（台达 DIAScreen）→ 画面/元件/状态/地址/文字/图片/内嵌 SQLite 库。用户提供触摸屏或组态工程文件、要求读取/理解/核对其内容时调用。只读，不改动工程文件。PLC 工程请用 plc-decode。',
     parameters: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: '触摸屏工程：.hmismart，或 .fsprj / FStudio 工程目录（含 HMI\\Frame 的那一层），或 .nbp / .mcp / .mcgs / .emtp / .exob / .dpa。' },
+        file: { type: 'string', description: '触摸屏工程：.hmismart，或 .fsprj / FStudio 工程目录（含 HMI\\Frame 的那一层），或 .nbp / .mcp / .mcgs / .emtp / .exob / .dpa，或 MT8000 编译文件及包含它的目录。' },
         outDir: { type: 'string', description: '可选：输出目录；缺省 .hmismart 与其余格式写工作区「解码归档\\<工程文件名>\\HMI解码\\」，FStudio 写 <工程目录>\\解码归档\\。' },
       },
       required: ['file'],
       additionalProperties: false,
     },
     output: TEXT_OUTPUT,
-    async execute(args, exec) {
-      const file = typeof args.file === 'string' ? args.file.trim() : ''
-      if (!file) throw new Error('参数 file 不能为空')
-      const outDir = typeof args.outDir === 'string' && args.outDir.trim() ? resolve(args.outDir.trim()) : undefined
-      const { kind, abs, project } = identify(file)
-      if (kind === 'hmismart') {
-        const result = await decodeHmismart(ctx, abs, outDir, sessionBase(exec?.agent), exec?.signal, exec)
-        return { ok: true, text: `已解码完成（类型: hmismart / WinCC flexible SMART 触摸屏工程）:\n${result.text}` }
-      }
-      if (kind === 'mcgs' || kind === 'nb') {
-        // 两个组态工程解码器：脚本自己写「解码报告.md + 结构化 json」到 outDir
-        const script = join(ASSETS_DIR, kind === 'mcgs' ? 'mcgs-decode.mjs' : 'nb-decode.mjs')
-        const target = outDir || join(defaultArchiveDir(abs, sessionBase(exec?.agent)), 'HMI解码')
-        mkdirSync(target, { recursive: true })
-        const out = await runNode(ctx, script, [abs, target], dirname(target), exec?.signal, exec)
-        return {
-          ok: true,
-          text: `已解码完成（类型: ${kind === 'mcgs' ? 'mcgs / MCGS·LSTP 组态工程（Access 库）' : 'nb / NB-Designer 工程（XML）'}）:\n${out}\n产物目录: ${target}`,
-        }
-      }
-      if (kind === 'ebpro') {
-        const text = await decodeEbpro(ctx, abs, outDir, undefined, exec)
-        return { ok: true, text: `已解码完成（类型: ebpro / 威纶通 EasyBuilder Pro）:\n${text}` }
-      }
-      if (kind === 'dpa') {
-        const text = await decodeDpa(ctx, abs, outDir, exec)
-        return { ok: true, text: `已解码完成（类型: dpa / 台达 DIAScreen）:\n${text}` }
-      }
-      const tables = await decodeFstudio(ctx, project, outDir, exec)
-      return {
-        ok: true,
-        text: `FStudio 工程（类型: fstudio / Flexem FStudio）:\n${tables.text}\n产物目录: ${tables.target}`,
-      }
-    },
+    execute: (args, exec) => decodeHmi(ctx, args, exec),
   })
 
   // ── 工具二：西门子触摸屏新旧工程差异（.hmismart 对 .hmismart）──
@@ -368,11 +385,11 @@ export function registerHmi(ctx) {
   // ── 工具七：威纶通 EasyBuilder Pro 工程解码（读编译产物 .exob）──
   ctx.tools.register({
     name: 'ebpro-decode',
-    description: '威纶通 EasyBuilder Pro（EBpro）工程解码：.emtp 工程本体压缩+加密读不动，改读同工程编译产物 .exob，解出画面清单（按大号标签对象推定）、每个文字对象（所属画面/类型码/语言槽/文字/文字度量/偏移）、报警事件文本、文字库条目；产物为「HMI解码报告.md + 00-格式说明.md + 10-画面.tsv / 11-文字对象.tsv / 12-报警事件.tsv / 13-文字库.tsv + 08-统计.json」。用户给 .emtp / .exob 要求「解码 / 读画面 / 看有哪些画面和文字」时调用。只读源文件。',
+    description: '威纶通 EasyBuilder Pro 编译工程解码。读取 .exob、mt8000/project 或 .emtp 对应的编译文件。导出窗口编号、控件、文字资源、报警事件、文字库、首组 PLC 标签和已核实的控件引用。证据不足的事件列入待核对表。',
     parameters: {
       type: 'object',
       properties: {
-        file: { type: 'string', description: 'EBpro 工程 .emtp 路径 / 编译产物 .exob 路径 / 工程目录（给 .emtp 或目录时自动找同名 .exob）。' },
+        file: { type: 'string', description: 'EBpro 工程 .emtp 路径 / 编译产物 .exob / mt8000/project / 工程目录。' },
         outDir: { type: 'string', description: '可选：输出目录；缺省写工作区「解码归档\\<工程文件名>\\HMI解码\\」。' },
         exob: { type: 'string', description: '可选：显式指定编译产物 .exob（与 file 不同名时用）。' },
       },
@@ -383,7 +400,6 @@ export function registerHmi(ctx) {
     async execute(args, exec) {
       const file = typeof args.file === 'string' ? args.file.trim() : ''
       if (!file) throw new Error('参数 file 不能为空')
-      if (!existsSync(resolve(file))) throw new Error(`路径不存在: ${file}`)
       const outDir = typeof args.outDir === 'string' && args.outDir.trim() ? args.outDir.trim() : ''
       const exob = typeof args.exob === 'string' && args.exob.trim() ? args.exob.trim() : ''
       return { ok: true, text: await decodeEbpro(ctx, file, outDir, exob, exec) }
@@ -393,24 +409,14 @@ export function registerHmi(ctx) {
   // ── 命令一：触摸屏工程入口 ──
   ctx.commands.register({
     name: 'hmi-decode',
-    description: '触摸屏工程入口：.hmismart 解码（画面/变量/连接）/ FStudio 画面·控件·地址表 / .dpa 台达 DIAScreen 全量解码',
-    input: { hint: '<.hmismart 路径 | .fsprj 或 FStudio 工程目录 | .dpa> [输出目录]' },
-    handler: async ({ rawInput, agent }) => {
+    description: '按工程格式解码触摸屏，支持威纶通 MT8000 编译文件及工程目录。',
+    input: { hint: '<工程文件或目录> [输出目录]' },
+    handler: async ({ rawInput, agent, signal }) => {
       try {
         const parts = splitArgs(rawInput)
-        if (parts.length < 1) return ({ kind: 'error', text: '用法: /hmi-decode <.hmismart | .fsprj | FStudio 工程目录 | .dpa> [输出目录]（带空格路径请加引号）' })
-        const outDir = parts[1] ? resolve(parts[1]) : undefined
-        const { kind, abs, project } = identify(parts[0])
-        if (kind === 'hmismart') {
-          const result = await decodeHmismart(ctx, abs, outDir, sessionBase(agent), undefined, { agent })
-          return { kind: 'success', text: `已解码完成（类型: hmismart）:\n${result.text}` }
-        }
-        if (kind === 'dpa') {
-          const text = await decodeDpa(ctx, abs, outDir, { agent })
-          return { kind: 'success', text: `已解码完成（类型: dpa / 台达 DIAScreen）:\n${text}` }
-        }
-        const tables = await decodeFstudio(ctx, project, outDir, { agent })
-        return { kind: 'success', text: `已解码完成（类型: fstudio）:\n${tables.text}\n产物目录: ${tables.target}` }
+        if (parts.length < 1 || parts.length > 2) return { kind: 'error', text: '用法: /hmi-decode <工程文件或目录> [输出目录]，带空格的路径请加引号。' }
+        const result = await decodeHmi(ctx, { file: parts[0], outDir: parts[1] }, { agent, signal })
+        return { kind: 'success', text: result.text }
       } catch (error) {
         return ({ kind: 'error', text: error instanceof Error ? error.message : String(error) })
       }

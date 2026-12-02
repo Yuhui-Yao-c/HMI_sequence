@@ -1,22 +1,8 @@
-// ebpro-decode.mjs —— 威纶通 EasyBuilder Pro 工程解码（.emtp / 编译产物 .exob）
-//
-// 格式：.emtp 工程本体是「头 + 一大块压缩/加密数据」，读不出结构；同工程「编译」(F7)
-// 生成的 .exob 是 UTF-8 明文，里面能读的有三段：
-//   LABE_LIB          文字库：逐条 [1B 名长][1B 状态1长][1B 状态2长] + 三段 UTF-8（只有源语言）
-//   画面对象记录       'HA' + 2 字节类型码 + 若干记录；记录 = 21 字节头（+0..+7 文字度量 u16，
-//                     +12 语言槽 id，+14..+17 文本字节数 u32）+ UTF-8 文本 + 0x00
-//   其余段（TAG_DATA / MACRO_ID …）内容未定，本解码器不解析、不猜。
-//
-// 用法：node ebpro-decode.mjs <工程.emtp | 编译产物.exob | 工程目录> [输出目录] [--exob 路径]
-// 输出（默认 <cwd>/解码归档/<工程名>/HMI解码/）：
-//   00-格式说明.md      来源、结构、判定口径、能解与不能解
-//   10-画面.tsv         画面名(推定) / 编号(画面标题对象偏移) / 文字对象数
-//   11-文字对象.tsv     所属画面(推定) / 类型码 / 语言槽 / 文字 / 度量 x y w h / 对象偏移
-//   12-报警事件.tsv     对象偏移 / 语言槽 / 文本
-//   13-文字库.tsv       条目名 / 状态1 / 状态2
-//   HMI解码报告.md      概述 + 画面清单 + 语言槽分布 + 边界
-//   08-统计.json        同一批数据的结构化版
-// 只读：不修改工程与编译产物。
+// EasyBuilder Pro compiled projects. Decode counted sections and retain the
+// title/text scanner for older layouts without a verified resource directory.
+import { createHash } from 'node:crypto'
+import { mt8000Project, compiledInDirectory, companion } from './ebpro-input.mjs'
+import { readSections, alarmFields } from './ebpro-format.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -33,7 +19,7 @@ for (let i = 0; i < argv.length; i++) {
   else pos.push(argv[i])
 }
 if (!pos[0]) {
-  console.error('用法: node ebpro-decode.mjs <工程.emtp | 编译产物.exob | 工程目录> [输出目录] [--exob 路径]')
+  console.error('用法: node ebpro-decode.mjs <工程.emtp | 编译产物.exob | mt8000/project | 工程目录> [输出目录] [--exob 路径]')
   process.exit(2)
 }
 
@@ -44,25 +30,22 @@ function resolveInputs(arg, exobArg) {
   const abs = path.resolve(arg)
   if (!fs.existsSync(abs)) fail(`路径不存在: ${arg}`)
   if (fs.statSync(abs).isDirectory()) {
-    const files = fs.readdirSync(abs)
-    const exobs = files.filter((f) => f.toLowerCase().endsWith('.exob'))
-      .map((f) => path.join(abs, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-    const emtps = files.filter((f) => f.toLowerCase().endsWith('.emtp'))
-      .map((f) => path.join(abs, f)).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-    if (!exobs.length) fail(`目录里没有 .exob 编译产物：${abs}\n先在 EasyBuilder Pro 里编译（F7）再跑。`)
-    return { exob: exobArg ? path.resolve(exobArg) : exobs[0], emtp: emtps[0] || '' }
+    if (exobArg) return { exob: path.resolve(exobArg), emtp: '' }
+    const raw = mt8000Project(abs)
+    if (raw) return { exob: raw, emtp: '' }
+    const exob = compiledInDirectory(abs)
+    if (!exob) fail(`目录里没有 .exob 编译产物：${abs}\n先在 EasyBuilder Pro 里编译（F7）再跑。`)
+    return { exob, emtp: companion(exob, '.emtp') || '' }
   }
   const low = abs.toLowerCase()
   if (low.endsWith('.emtp')) {
     if (exobArg) return { exob: path.resolve(exobArg), emtp: abs }
-    const sib = abs.replace(/\.emtp$/i, '.exob')
-    if (!fs.existsSync(sib)) fail(`找不到同名编译产物：${sib}\n.emtp 本体压缩+加密，读不动；在 EasyBuilder Pro 里编译（F7）生成 .exob 后再跑。`)
-    return { exob: sib, emtp: abs }
+    const exob = companion(abs, '.exob')
+    if (!exob) fail(`找不到与 ${arg} 同名的 .exob，请提供编译产物。`)
+    return { exob, emtp: abs }
   }
-  if (low.endsWith('.exob')) {
-    const sib = abs.replace(/\.exob$/i, '.emtp')
-    return { exob: abs, emtp: fs.existsSync(sib) ? sib : '' }
-  }
+  if (low.endsWith('.exob')) return { exob: abs, emtp: companion(abs, '.emtp') || '' }
+  if (mt8000Project(abs)) return { exob: abs, emtp: '' }
   fail(`不认的输入：${arg}（要 .emtp 工程、.exob 编译产物或工程目录）`)
 }
 
@@ -71,32 +54,12 @@ function emtpMeta(p) {
   if (!p || !fs.existsSync(p)) return null
   const d = fs.readFileSync(p).subarray(0, 64)
   const i = d.indexOf(Buffer.from([0xff, 0xfe, 0xff]))
-  const meta = { path: p, size: fs.statSync(p).size, mtime: fs.statSync(p).mtime }
+  const meta = { path: p, size: fs.statSync(p).size, mtime: fmtTime(fs.statSync(p).mtime) }
   if (i >= 0 && i + 4 <= d.length) {
     const len = d[i + 3]
     meta.version = d.subarray(i + 4, i + 4 + len * 2).toString('utf16le')
   }
   return meta
-}
-
-/** LABE_LIB：条目名 + 状态1 + 状态2（只有源语言，没有译文） */
-function parseLib(buf) {
-  const at = buf.indexOf(Buffer.from('LABE_LIB'))
-  if (at < 0) return []
-  let p = at + 8 + 2
-  const out = []
-  while (p + 3 < buf.length) {
-    const nl = buf[p], t1 = buf[p + 1], t2 = buf[p + 2]
-    if (nl === 0 || nl > 100 || t1 > 200 || t2 > 200) break
-    const q = p + 3
-    if (q + nl + t1 + t2 > buf.length) break
-    const name = buf.subarray(q, q + nl).toString('utf8')
-    const s1 = buf.subarray(q + nl, q + nl + t1).toString('utf8')
-    const s2 = buf.subarray(q + nl + t1, q + nl + t1 + t2).toString('utf8')
-    out.push({ name, s1, s2 })
-    p = q + nl + t1 + t2
-  }
-  return out
 }
 
 /** 记录流：21 字节头 + 文本 + 0x00 */
@@ -147,159 +110,218 @@ const fmtTime = (d) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-function main() {
-  const { exob, emtp } = resolveInputs(pos[0], flags.exob)
-  const outDir = path.resolve(pos[1] || path.join(process.cwd(), '解码归档', path.basename(emtp || exob, path.extname(emtp || exob)), 'HMI解码'))
-  fs.mkdirSync(outDir, { recursive: true })
+const hex = (n) => n == null ? '' : '0x' + n.toString(16).toUpperCase()
+const code = (t) => '0x' + t.toString(16).toUpperCase().padStart(4, '0')
+const md = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;').replace(/\|/g, '\\|').replace(/\r\n|\r|\n/g, '<br>')
 
-  const buf = fs.readFileSync(exob)
-  const lib = parseLib(buf)
-  const objs = parseObjects(buf)
-  if (!objs.length) fail(`没解析到画面对象：${exob}\n可能这份 .exob 不是 EasyBuilder Pro 编出来的。`)
-
-  // 语言槽：源语言＝含中文最多的槽（并列取小），目标语言＝拉丁字母最多的槽
-  const cjk = new Map(), latin = new Map()
-  for (const o of objs) {
-    for (const r of o.recs) {
-      if (!usable(r)) continue
-      if (CJK.test(r.text)) cjk.set(r.lang, (cjk.get(r.lang) || 0) + 1)
-      else if (LATIN.test(r.text)) latin.set(r.lang, (latin.get(r.lang) || 0) + 1)
-    }
+function tsv(header, rows) {
+  function field(value) {
+    const s = String(value ?? '').replace(/\\/g, '\\\\').replace(/\t/g, '\\t')
+      .replace(/\r/g, '\\r').replace(/\n/g, '\\n')
+    return s.includes('"') ? '"' + s.replace(/"/g, '""') + '"' : s
   }
-  const pick = (m, dflt) => [...m.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? dflt
-  const zhLang = pick(cjk, null)
-  const enLang = pick(latin, null)
-
-  // 画面：大号标签对象（0x1408 且度量 ≥ 150×35）
-  const screens = objs.filter((o) => o.type === 0x1408
-    && o.recs.some((r) => usable(r) && r.w >= 150 && r.h >= 35))
-    .sort((a, b) => a.off - b.off)
-    .map((o) => {
-      let name = ''
-      for (const r of o.recs) if (usable(r) && r.lang === zhLang) { name = r.text.trim(); break }
-      if (!name) for (const r of o.recs) if (usable(r)) { name = r.text.trim(); break }
-      return { off: o.off, name: name || '（无标题文字）' }
-    })
-
-  const screenOf = (off) => {
-    let name = '（首屏之前）'
-    for (const s of screens) if (off >= s.off) name = s.name
-    return name
-  }
-
-  // 文字对象：同一对象内「同语言同文字」重复的只留一条
-  const words = []
-  for (const o of objs) {
-    const seen = new Set()
-    const recs = []
-    for (const r of o.recs) {
-      if (!usable(r)) continue
-      const key = JSON.stringify([r.lang, r.text.trim()])
-      if (seen.has(key)) continue
-      seen.add(key)
-      recs.push(r)
-    }
-    if (recs.length) words.push({ off: o.off, type: o.type, screen: screenOf(o.off), recs })
-  }
-  const events = words.filter((w) => w.type === 0x0401)
-  const screenWords = words.filter((w) => w.type !== 0x0401)
-
-  const langDist = {}
-  for (const w of words) for (const r of w.recs) langDist[r.lang] = (langDist[r.lang] || 0) + 1
-
-  const stat = {
-    source: {
-      exob: { path: exob, size: buf.length, mtime: fmtTime(fs.statSync(exob).mtime) },
-      emtp: emtp ? { path: emtp, size: fs.statSync(emtp).size, mtime: fmtTime(fs.statSync(emtp).mtime), version: emtpMeta(emtp)?.version } : null,
-    },
-    languages: { source: zhLang, target: enLang, distribution: langDist },
-    counts: { screens: screens.length, screenTextObjects: screenWords.length, events: events.length, library: lib.length },
-    screens,
-    objects: words,
-    library: lib,
-  }
-
-  const w = (name, content) => fs.writeFileSync(path.join(outDir, name), content, 'utf8')
-  const tsv = (head, rows) => head + '\n' + rows.map((r) => r.join('\t')).join('\n') + '\n'
-
-  w('10-画面.tsv', tsv('画面名(推定)\t编号(标题对象偏移)\t文字对象数',
-    screens.map((s) => [s.name, '0x' + s.off.toString(16).toUpperCase(), screenWords.filter((x) => x.screen === s.name).length])))
-
-  w('11-文字对象.tsv', tsv('所属画面(推定)\t类型码\t语言槽\t文字\t度量x\t度量y\t宽\t高\t对象偏移',
-    screenWords.flatMap((x) => x.recs.map((r) => [x.screen, '0x' + x.type.toString(16).toUpperCase().padStart(4, '0'),
-      r.lang, r.text.trim().replace(/\t/g, ' '), r.x, r.y, r.w, r.h, '0x' + x.off.toString(16).toUpperCase()]))))
-
-  w('12-报警事件.tsv', tsv('对象偏移\t语言槽\t文本',
-    events.flatMap((x) => x.recs.map((r) => ['0x' + x.off.toString(16).toUpperCase(), r.lang, r.text.trim().replace(/\t/g, ' ')]))))
-
-  w('13-文字库.tsv', tsv('条目名\t状态1\t状态2',
-    lib.map((e) => [e.name, e.s1.trim(), e.s2.trim()])))
-
-  const stale = emtp && fs.statSync(emtp).mtimeMs > fs.statSync(exob).mtimeMs + 60000
-
-  w('00-格式说明.md', [
-    '# 威纶通 EasyBuilder Pro（.emtp / .exob）格式说明',
-    '',
-    '| 文件 | 是什么 | 能不能读 |',
-    '|---|---|---|',
-    '| `.emtp` | 工程本体 | 头 4 字节后有 `FF FE FF + 1 字节长 + UTF-16LE` 的工程版本串；其后是压缩+加密数据，读不出结构 |',
-    '| `.exob` | 编译产物（软件里编译一次，与工程同名同目录） | UTF-8 明文：文字库段 `LABE_LIB` + 画面对象记录 + 若干未定段 |',
-    '',
-    '## 结构（本解码器用到的那两段）',
-    '',
-    '- `LABE_LIB`：标记后跳 2 字节，逐条 `[1B 名长][1B 状态1长][1B 状态2长]` + 三段 UTF-8。这一段**只有源语言**，没有译文。',
-    '- 对象记录：`HA` + 2 字节类型码 + 若干记录；记录 = 21 字节头（`+0..+7` 文字度量 u16 x/y/w/h，`+12` 语言槽 id，`+14..+17` 文本字节数 u32）+ UTF-8 文本 + `0x00`。',
-    '- 类型码原值：`0x1408` / `0x1410` / `0x0402` / `0x0401`；含义未判死，表里只用码不写类别名。',
-    '',
-    '## 判定口径',
-    '',
-    '- 语言槽：源语言＝含中文最多的槽（并列取小）；目标语言＝拉丁字母最多的槽。',
-    '- 画面：以「度量 ≥ 150×35 的 0x1408 标签对象」当画面标题，其后的对象归这个画面；没有标题对象的画面会并到上一个。',
-    '- 噪声过滤：文本含控制字符、或语言槽 id 不在 0..23 的记录不是文字（文件里夹着另一种 24 字节结构，按本格式会解出 NUL 串）。',
-    '',
-    '## 能解与不能解',
-    '',
-    '- 能解：画面名（推定）、文字对象（所属画面/类型码/语言槽/文字/度量/偏移）、报警事件文本、文字库条目、工程版本。',
-    '- 不能解：工程本体 `.emtp`（压缩+加密）；控件几何与画面坐标；PLC 地址与变量绑定（编译产物里没有可读的标签表段）。',
-    '- 度量列 x/y/w/h 是字串外框度量，不是画面坐标。',
-    '',
-  ].join('\n'))
-
-  const L = []
-  L.push(`# ${path.basename(emtp || exob, path.extname(emtp || exob))} · EasyBuilder Pro HMI 解码报告`)
-  L.push('')
-  L.push(`- 编译产物: ${path.basename(exob)}（${fmtTime(fs.statSync(exob).mtime)}，${(buf.length / 1048576).toFixed(2)} MB，UTF-8 明文段）`)
-  L.push(emtp ? `- 工程文件: ${path.basename(emtp)}（${(fs.statSync(emtp).size / 1048576).toFixed(2)} MB，工程版本 ${emtpMeta(emtp)?.version || '未知'}；本体压缩+加密）` : '- 工程文件: （未提供，只给了编译产物）')
-  L.push(`- 规模: 画面 ${screens.length}（推定）/ 文字对象 ${screenWords.length} / 报警事件 ${events.length} / 文字库 ${lib.length} 条`)
-  L.push(`- 语言槽: 源 ${zhLang ?? '未识别'} / 目标 ${enLang ?? '未识别'}；分布 ${Object.entries(langDist).sort((a, b) => a[0] - b[0]).map(([k, v]) => `${k} 槽 ${v} 条`).join('，')}`)
-  if (stale) L.push(`- 注意: 工程比编译产物新，表是上一次编译的状态；要最新就在软件里重新编译再跑`)
-  L.push('')
-  L.push('## 画面清单')
-  L.push('')
-  L.push('| 画面名(推定) | 文字对象数 | 标题对象偏移 |')
-  L.push('|---|---|---|')
-  for (const s of screens) L.push(`| ${s.name.replace(/\|/g, '/')} | ${screenWords.filter((x) => x.screen === s.name).length} | 0x${s.off.toString(16).toUpperCase()} |`)
-  L.push('')
-  L.push('## 报警事件（前 40）')
-  L.push('')
-  L.push('| 语言槽 | 文本 |')
-  L.push('|---|---|')
-  for (const x of events.slice(0, 40)) for (const r of x.recs) L.push(`| ${r.lang} | ${r.text.trim().replace(/\|/g, '/')} |`)
-  L.push('')
-  L.push('## 文字库（前 40）')
-  L.push('')
-  L.push('| 条目名 | 状态1 | 状态2 |')
-  L.push('|---|---|---|')
-  for (const e of lib.slice(0, 40)) L.push(`| ${e.name.replace(/\|/g, '/')} | ${e.s1.trim().replace(/\|/g, '/')} | ${e.s2.trim().replace(/\|/g, '/')} |`)
-  L.push('')
-  L.push('先读这份；原始表在 10-画面.tsv / 11-文字对象.tsv / 12-报警事件.tsv / 13-文字库.tsv，结构化数据在 08-统计.json。')
-  w('HMI解码报告.md', L.join('\n') + '\n')
-  w('08-统计.json', JSON.stringify(stat, null, 1))
-
-  console.log(`OK ${path.basename(emtp || exob)} → ${outDir}`)
-  console.log(`   画面 ${screens.length}（推定）/ 文字对象 ${screenWords.length} / 报警事件 ${events.length} / 文字库 ${lib.length} 条`)
-  console.log(`   语言槽: 源 ${zhLang ?? '?'} / 目标 ${enLang ?? '?'}`)
-  if (stale) console.log('   注意: 工程比编译产物新，表是上一次编译的状态')
+  return [header, ...rows].map(r => r.map(field).join('\t')).join('\n') + '\n'
 }
 
-main()
+function languages(objects) {
+  const cjk = new Map(), latin = new Map(), distribution = {}
+  for (const o of objects) for (const r of o.recs) {
+    distribution[r.lang] = (distribution[r.lang] || 0) + 1
+    const counts = CJK.test(r.text) ? cjk : LATIN.test(r.text) ? latin : null
+    if (counts) counts.set(r.lang, (counts.get(r.lang) || 0) + 1)
+  }
+  const pick = m => [...m].sort((a,b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? null
+  return { source: pick(cjk), target: pick(latin), distribution }
+}
+
+function collect(buf, sections) {
+  const { names, runtime, handles, controls, events } = sections
+  const eventOffsets = new Set((events || []).map(e => e.off))
+  const owners = new Map()
+  for (const c of controls) {
+    if (c.type !== 'TX' || c.textHandle === undefined) continue
+    if (!owners.has(c.textHandle)) owners.set(c.textHandle, new Set())
+    owners.get(c.textHandle).add(c.windowId)
+  }
+
+  const objects = []
+  for (const item of handles || parseObjects(buf)) {
+    let recs = handles ? item.recs.filter(r => r.text.trim() && !CTRL.test(r.text)) : item.recs.filter(usable)
+    if (!handles) {
+      const seen = new Set()
+      recs = recs.filter(r => {
+        const key = JSON.stringify([r.lang, r.text.trim()])
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    }
+    if (!recs.length) continue
+    const windowIds = [...(owners.get(item.index) || [])]
+    const role = eventOffsets.has(item.off) ? 'event'
+      : events === null && item.type === 0x0401 ? 'event-candidate' : 'text'
+    objects.push({ off: item.off, type: item.type, handle: item.index ?? null,
+      handleKind: item.kind ?? null, windowIds, screen: windowIds.map(id => names?.get(id)?.name || '#' + id).join('、'),
+      role, recs })
+  }
+  const lang = languages(objects)
+  let screens
+  if (names || runtime) {
+    screens = [...(names || runtime.windows).values()].map(row => {
+      const wi = runtime?.windows.get(row.id)
+      return { id: row.id, name: row.name ?? '', off: row.off, source: names ? 'WINAME' : 'WINDOW',
+        runtimeOff: wi?.off ?? null, width: wi?.width ?? null, height: wi?.height ?? null,
+        controlCount: wi?.controlCount ?? null, textObjects: 0 }
+    })
+    const byId = new Map(screens.map(s => [s.id, s]))
+    for (const o of objects) for (const id of o.windowIds) {
+      const screen = byId.get(id)
+      if (screen) screen.textObjects++
+    }
+  } else {
+    // The legacy heuristic only applies outside the structural window directory.
+    screens = []
+    let previous = null
+    for (const o of objects) {
+      if (o.type === 0x1408 && o.recs.some(r => r.w >= 150 && r.h >= 35)) {
+        const title = o.recs.find(r => r.lang === lang.source) || o.recs[0]
+        previous = { id: null, name: title.text.trim(), off: o.off, source: 'title-heuristic', textObjects: 0 }
+        screens.push(previous)
+      }
+      if (previous && o.role === 'text') {
+        o.screen = previous.name
+        o.screenSource = 'title-heuristic'
+        previous.textObjects++
+      }
+    }
+  }
+  return { screens, objects, lang }
+}
+
+// All files are prepared before replacing a previous run. Serialize publishers
+// using the same output directory and restore prior files if a rename fails.
+function publish(outDir, files) {
+  fs.mkdirSync(outDir, { recursive: true })
+  const stage = fs.mkdtempSync(path.join(outDir, '.ebpro-'))
+  const lock = path.join(outDir, '.ebpro-publish')
+  const previous = [], published = []
+  let locked = false
+  try {
+    for (const [name, value] of files) fs.writeFileSync(path.join(stage, name), value)
+    fs.mkdirSync(lock)
+    locked = true
+    for (const [name] of files) {
+      const dest = path.join(outDir, name)
+      if (fs.existsSync(dest)) {
+        if (!fs.lstatSync(dest).isFile()) throw Error('输出路径不是常规文件：' + dest)
+        fs.renameSync(dest, path.join(stage, name + '.old'))
+        previous.push(name)
+      }
+      fs.renameSync(path.join(stage, name), dest)
+      published.push(dest)
+    }
+  } catch (error) {
+    for (const dest of published) fs.unlinkSync(dest)
+    for (const name of previous) fs.renameSync(path.join(stage, name + '.old'), path.join(outDir, name))
+    throw error
+  } finally {
+    if (locked) fs.rmdirSync(lock)
+    fs.rmSync(stage, { recursive: true, force: true })
+  }
+}
+
+function main() {
+  const { exob, emtp } = resolveInputs(pos[0], flags.exob)
+  const name = path.basename(emtp || exob, path.extname(emtp || exob))
+  const outDir = path.resolve(pos[1] || path.join(process.cwd(), '解码归档', name, 'HMI解码'))
+  const buf = fs.readFileSync(exob)
+  const sections = readSections(buf)
+  const { controls, runtime, warnings } = sections
+  const { screens, objects, lang } = collect(buf, sections)
+  if (!objects.length && !sections.names && !sections.library && !sections.tags && !runtime) {
+    fail('未能读取受支持的威纶通数据段。' + warnings.join(' / '))
+  }
+
+  const tags = sections.tags?.entries || []
+  const library = sections.library || []
+  const events = sections.events || []
+  const byOff = new Map(objects.map(o => [o.off, o]))
+  const candidates = objects.filter(o => o.role === 'event-candidate')
+  const texts = objects.filter(o => o.role === 'text' || o.windowIds.length || o.screenSource)
+  const bindings = controls.flatMap(c => (c.tagRefs || []).map(r => [
+    c.windowId, sections.names?.get(c.windowId)?.name, c.type, hex(c.off), r.field, hex(r.off),
+    r.index, tags[r.index].name, hex(tags[r.index].off), hex(tags[r.index].typeCode),
+  ]))
+  const counts = { screens: sections.names || runtime || screens.length ? screens.length : null,
+    screenTextObjects: texts.filter(o => o.windowIds.length || o.screenSource).length,
+    textObjects: objects.length, unassignedTextObjects: texts.filter(o => !o.windowIds.length && !o.screenSource).length,
+    events: sections.events === null ? null : events.length, eventCandidates: candidates.length,
+    library: sections.library?.length ?? null, plcTags: sections.tags?.entries.length ?? null,
+    controlRecords: runtime ? controls.length : null, tagBindings: runtime && sections.tags ? bindings.length : null }
+  const evidence = { windows: sections.names ? 'WINAME' : runtime ? 'WINDOW' : screens[0]?.source || 'unavailable',
+    resources: sections.handles ? 'HANDLE' : 'legacy-scan', events: sections.eventSource,
+    declaredEvents: sections.declared, tagGroup: sections.tags ? 1 : null, warnings }
+  const stat = { source: { exob: { path: exob, size: buf.length, mtime: fmtTime(fs.statSync(exob).mtime),
+    sha256: createHash('sha256').update(buf).digest('hex') }, emtp: emtpMeta(emtp) },
+    languages: lang, counts, evidence, screens, runtimeWindows: [...(runtime?.windows.values() || [])],
+    objects, events, library, tags, controls }
+
+  const files = new Map()
+  files.set('10-画面.tsv', tsv(['画面名', '窗口编号', '已关联文字对象数', '记录偏移', '依据', '宽', '高', '窗口记录数'],
+    screens.map(s => [s.name, s.id, s.textObjects, hex(s.off), s.source, s.width, s.height, s.controlCount])))
+  files.set('11-文字对象.tsv', tsv(['所属画面', '类型码', '语言槽', '文字', '度量x', '度量y', '宽', '高', '对象偏移', '窗口编号', '句柄索引', '状态序号', '文字偏移', '归属依据'],
+    texts.flatMap(o => o.recs.map(r => [o.screen, code(o.type), r.lang, r.text, r.x, r.y, r.w, r.h, hex(o.off),
+      o.windowIds.join(','), o.handle, r.state, hex(r.at), o.windowIds.length ? 'TX' : o.screenSource || '待确认']))))
+  files.set('12-报警事件.tsv', tsv(['对象偏移', '语言槽', '文本', '事件记录偏移', '句柄索引', '编号', '分类码', '类别'],
+    events.flatMap(e => (byOff.get(e.off)?.recs || [{ text: '' }]).map(r =>
+      [hex(e.off), r.lang, r.text, hex(e.controlOff), e.handle, ...alarmFields(r.text)]))))
+  files.set('13-文字库.tsv', tsv(['条目名', '状态1', '状态2', '记录偏移'],
+    library.map(l => [l.name, l.s1, l.s2, hex(l.off)])))
+  files.set('14-PLC标签.tsv', tsv(['首组索引', 'PLC标签', '名称偏移', '类型码'],
+    tags.map(t => [t.index, t.name, hex(t.off), hex(t.typeCode)])))
+  files.set('15-窗口控件.tsv', tsv(['窗口编号', '画面名', '窗口内序号', '记录类型', '记录偏移', '记录字节数', '文字句柄索引', '句柄引用偏移', '文字对象偏移'],
+    controls.map(c => [c.windowId, sections.names?.get(c.windowId)?.name, c.ordinal, c.type, hex(c.off),
+      c.size + 2, c.textHandle, hex(c.textRefOff), hex(sections.handles?.[c.textHandle]?.off)])))
+  files.set('16-控件标签引用.tsv', tsv(['窗口编号', '画面名', '记录类型', '控件偏移', '字段相对偏移', '标签索引偏移', '首组索引', 'PLC标签', '标签名称偏移', '类型码'], bindings))
+  files.set('17-待核对事件.tsv', tsv(['对象偏移', '语言槽', '候选文字'],
+    candidates.flatMap(o => o.recs.map(r => [hex(o.off), r.lang, r.text]))))
+
+  const known = n => n ?? '未核实'
+  const textLabel = evidence.windows === 'title-heuristic' ? '按标题推定的画面文字对象' : '已关联画面文字对象'
+  const scale = '窗口 ' + known(counts.screens) + ' / ' + textLabel + ' ' + counts.screenTextObjects +
+    ' / 事件 ' + known(counts.events) + ' / 文字库 ' + known(counts.library) + ' / PLC标签首组 ' + known(counts.plcTags)
+  files.set('00-格式说明.md', [
+    '# EasyBuilder Pro 编译工程格式说明', '',
+    '- WINAME 以窗口编号建表，同名页面分别保留。WINDOW 中每个 WI 给出本窗口的记录数，控件按类型和记录长度遍历。系统窗口可以只有编号。',
+    '- HANDLE 按资源序号定位。已验证布局的文本状态由 21 字节头、16 位文本长度对应的 UTF-8 字节和一个零字节组成，空状态也占结束字节。文字度量与语言槽列沿用原始字段含义，语言识别为推测。',
+    '- TX 引用的句柄给出已确认的文字归属，可关联多个窗口。目录缺失时旧布局可用标题启发式，依据单列标记。未取得引用的文字保留在明细中。',
+    '- EL 配置的文本引用与 EVENT_LOG 数量交叉核验。字段缺失、未编号和备用的事件仍按配置计数。缺少可核实的事件边界时，疑似文本单列，结构化统计用 null 表示未知。',
+    '- LABE_LIB 按声明条数和三个实际字节长度读取。TAG_DATA 当前导出首个 TG 标签组。控件的已支持地址字段需同时匹配组标识、索引范围与标签类型码。输出基标签和字段偏移，数组元素、读写方向及运行时状态需要另行核对。',
+    '- 15 表含窗口属性、事件和界面控件记录。16 表每行对应一个已核实的引用字段，一个控件可以有多行。其余布局可以在 15 表按偏移查找。',
+    '- TSV 每个逻辑记录占一个物理行。字段内反斜线、制表符、回车和换行分别写作 ' +
+      ['\\\\', '\\t', '\\r', '\\n'].join('、') + '，引号按双引号规则处理。JSON 保留原文。', '',
+  ].join('\n'))
+  const report = ['# ' + md(name) + ' · EasyBuilder Pro HMI 解码报告', '',
+    '- 文件 ' + md(path.basename(exob)) + '，' + buf.length + ' 字节',
+    '- SHA-256 ' + stat.source.exob.sha256,
+    '- 规模 ' + scale,
+    '- 窗口记录 ' + known(counts.controlRecords) + ' 条，已核实控件标签引用 ' + known(counts.tagBindings) + ' 处。',
+    '- 事件依据 ' + evidence.events + '，窗口依据 ' + evidence.windows + '。独立文字资源共 ' + objects.length + ' 个。',
+  ]
+  if (emtp && fs.statSync(emtp).mtimeMs > fs.statSync(exob).mtimeMs + 60000) report.push('- 工程文件比编译产物新，请核对编译版本。')
+  for (const warning of warnings) report.push('- 复核项 ' + md(warning))
+  report.push('', '## 窗口目录', '', '| 窗口编号 | 名称 | 已关联文字对象 |', '|---:|---|---:|')
+  for (const s of screens) report.push('| ' + (s.id ?? '') + ' | ' + md(s.name) + ' | ' + s.textObjects + ' |')
+  report.push('', '## 事件文本（前 40 项）', '', '| 对象偏移 | 文本 |', '|---|---|')
+  for (const e of events.slice(0, 40)) report.push('| ' + hex(e.off) + ' | ' + md(byOff.get(e.off)?.recs[0]?.text) + ' |')
+  report.push('', '## 文字库（前 40 项）', '', '| 条目名 | 状态1 | 状态2 |', '|---|---|---|')
+  for (const l of library.slice(0, 40)) report.push('| ' + [l.name, l.s1, l.s2].map(md).join(' | ') + ' |')
+  report.push('', '窗口控件见 15-窗口控件.tsv，PLC 基标签及其引用见 14-PLC标签.tsv 和 16-控件标签引用.tsv。', '')
+  files.set('HMI解码报告.md', report.join('\n'))
+  files.set('08-统计.json', JSON.stringify(stat, null, 1))
+  publish(outDir, files)
+  console.log('OK ' + name + ' → ' + outDir + '\n' + scale)
+}
+
+try { main() } catch (error) { fail(error.message) }

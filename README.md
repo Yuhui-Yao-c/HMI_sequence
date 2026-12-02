@@ -11,21 +11,26 @@
 
 ## 用 DSH Web 读取当前工程
 
-在仓库根目录打开 PowerShell。插件通过 `.exob` 扩展名识别威纶通编译文件，因此先将工程复制到 `local-run/`，再从本仓库的工作流源码打包安装。
+在仓库根目录从本仓库打包安装插件。下面以 PowerShell 为例。
 
 ```powershell
 New-Item -ItemType Directory -Force ./local-run | Out-Null
-Copy-Item -LiteralPath ./source/mt8000/project -Destination ./local-run/project.exob -Force
 $package = npm pack ./workflows/dsh-automation-inspector --pack-destination ./local-run --silent
 dsh plugin --profile web add (Resolve-Path "./local-run/$package").Path
 ```
 
-从仓库根目录启动或重启 `dsh web`，将该目录选为会话工作区。当前插件通过 PowerShell 执行解码，在 Linux 上也需要选择 PowerShell 执行器。可以在会话中发送下面这条消息。
+启动或重启 `dsh web`，选择仓库根目录作为会话工作区，可直接运行命令。
 
 ```text
-/hmi-decode-workflow 请调用 hmi-decode 解码 local-run/project.exob，输出到 local-run/result，然后读取生成的 HMI解码报告.md 并核对统计。
+/hmi-decode source/mt8000/project local-run/result
 ```
 
-报告和结构化统计分别写入 `local-run/result/HMI解码报告.md` 和 `local-run/result/08-统计.json`。`local-run/` 用于本机测试，Git 会忽略其中的工程副本、插件包和解码结果。
+也可以让 DSH 加载工作流并读回报告。
 
-本工程的窗口、事件、文字库和 PLC 标签核验结果，以及需要工程方核对的报警编号，见 [MT8000 工程解析与问题定位](reports/mt8000/README.md)。
+```text
+/hmi-decode-workflow 请调用 hmi-decode 解析 source/mt8000/project，输出到 local-run/result，再读取 HMI解码报告.md，核对窗口、事件、文字库和 PLC 标签数。
+```
+
+威纶通解码器支持 Bash 和 PowerShell。工程目录 `source/`、`source/mt8000/` 和无扩展名的运行文件均可直接读取。输出中的 `10-画面.tsv` 按窗口编号列出画面，`12-报警事件.tsv` 列出经引用核实的事件，`16-控件标签引用.tsv` 可按窗口编号查 PLC 基标签。完整数据与文件偏移在 `08-统计.json`。本机的运行结果存放于 `local-run/`。
+
+实测结果、复现命令和 11 条工程报警文字复核项见 [MT8000 工程解析与核验](reports/mt8000/README.md)。

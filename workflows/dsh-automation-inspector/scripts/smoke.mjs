@@ -42,7 +42,7 @@ function createShell() {
       const r = spawnSync(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command', spec.command],
-        { cwd: spec.workdir || process.cwd(), timeout: spec.timeoutMs, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' },
+        { cwd: spec.workdir || process.cwd(), input: spec.stdin, timeout: spec.timeoutMs, maxBuffer: 64 * 1024 * 1024, encoding: 'buffer' },
       )
       const utf8 = new TextDecoder('utf-8')
       return {

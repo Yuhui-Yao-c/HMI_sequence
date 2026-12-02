@@ -19,6 +19,7 @@
  * 输出（缺省）：<当前目录>\解码归档\<工程文件名>\HMI解码\
  */
 import fs from 'node:fs'
+import { mt8000Project, compiledInDirectory } from './ebpro-input.mjs'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -29,7 +30,7 @@ const PY = process.env.DSH_PYTHON || 'python'
 
 function usage() {
   console.error('用法: node hmi-auto-decode.mjs <工程文件或工程目录> [输出目录]')
-  console.error('支持: .hmismart / .fsprj(或含 HMI\\Frame 的目录) / .nbp / .mcp / .mcgs / .emtp / .exob')
+  console.error('支持: .hmismart / .fsprj(或含 HMI\\Frame 的目录) / .nbp / .mcp / .mcgs / .emtp / .exob / mt8000/project')
   process.exit(2)
 }
 
@@ -48,8 +49,11 @@ const outDir = args[1]
 /** 判定工程类型：目录先判，其次扩展名，最后文件头（.hmismart 副本常被改名） */
 function detect(p) {
   const st = fs.statSync(p)
+  if (mt8000Project(p)) return { kind: 'ebpro', target: p }
   if (st.isDirectory()) {
     if (fs.existsSync(path.join(p, 'HMI', 'Frame'))) return { kind: 'fstudio', target: p }
+    const exob = compiledInDirectory(p)
+    if (exob) return { kind: 'ebpro', target: exob }
     // 目录里只有一个工程文件时直接吃它
     const inner = fs.readdirSync(p).filter((n) => /\.(hmismart|fsprj|nbp|mcp|mcgs|emtp|exob)$/i.test(n))
     if (inner.length === 1) return detect(path.join(p, inner[0]))
@@ -77,10 +81,14 @@ function run(cmd, argv, label) {
   return out
 }
 
-const det = detect(input)
+let det
+try { det = detect(input) } catch (error) {
+  console.error(error.message)
+  process.exit(3)
+}
 if (det.kind === 'unknown') {
   console.error('认不出这是哪类触摸屏工程：' + input)
-  console.error('支持: .hmismart / .fsprj(或含 HMI\\Frame 的目录) / .nbp / .mcp / .mcgs / .emtp / .exob')
+  console.error('支持: .hmismart / .fsprj(或含 HMI\\Frame 的目录) / .nbp / .mcp / .mcgs / .emtp / .exob / mt8000/project')
   process.exit(3)
 }
 fs.mkdirSync(outDir, { recursive: true })
