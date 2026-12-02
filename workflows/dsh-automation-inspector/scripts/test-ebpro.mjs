@@ -41,12 +41,14 @@ function windowRow(id, records) {
   return concat([h, ...records])
 }
 
-function fixture({ count = 2, event = 2, typeCode = 42 } = {}) {
+function fixture({ count = 2, event = 2, typeCode = 42, records, resources } = {}) {
   const tx = control('TX', 15, 15, u16(0))
   const el = index => control('EL', 233, 113, u16(index))
   const address = concat([Buffer.of(9), u16(6), u32(0), u32(typeCode)])
   const ne = control('NE', 32, 19, address)
-  const wi = concat([windowRow(7, [tx, ne, el(event)]), windowRow(23, [tx, el(1)])])
+  const [first, second] = records ?? [[tx, ne, el(event)], [tx, el(1)]]
+  const wi = concat([windowRow(7, first), windowRow(23, second)])
+  const pool = resources ?? [handle([ordinary, '', '终'.repeat(190)]), handle(['no number']), handle(['123 - Cat.09 / [abc]'])]
   const names = [7, 23].map(id => {
     const row = Buffer.alloc(62)
     row.writeUInt16LE(id)
@@ -56,7 +58,7 @@ function fixture({ count = 2, event = 2, typeCode = 42 } = {}) {
   const tag = Buffer.from('Main.Step')
   const tg = concat([Buffer.of(9, 0, 0, 0, 0), u32(1), u16(tag.length), tag, u32(42), Buffer.alloc(5)])
   return concat([ascii('MT8000Series'), ascii('WINDOW'), u32(wi.length), u16(2), wi,
-    ascii('HANDLE'), u16(3), handle([ordinary, '', '终'.repeat(190)]), handle(['no number']), handle(['123 - Cat.09 / [abc]']),
+    ascii('HANDLE'), u16(pool.length), ...pool,
     ascii('ME\x09\x00EVENT_LOG\x00\x01'), u32(count), ascii('DATA_LOG'),
     ascii('WINAME'), u16(2), ...names, ascii('LABE_LIB'), u16(1), Buffer.of(1, 249, 248),
     ascii('L'), Buffer.alloc(249, 65), Buffer.alloc(248, 66), ascii('ENHANCEDTAGS_L32'),
@@ -96,6 +98,73 @@ test('truncated library and unknown handle layouts preserve independently readab
   assert.equal(unknown.events, null)
   assert.equal(unknown.runtime.controls.length, 5)
   assert.ok(unknown.warnings.some(w => w.startsWith('HANDLE')))
+})
+
+function combo(size, mode, shortIndex, longIndex, addressType = 6) {
+  const raw = control('CB', size, 24, u16(shortIndex))
+  raw[17] = mode
+  raw.writeUInt16LE(addressType, 18)
+  if (45 + 2 <= raw.length) raw.writeUInt16LE(longIndex, 45)
+  return raw
+}
+
+test('display layouts select typed handle fields, independent of resource order', () => {
+  const specs = [
+    ['TS', 99, 93], ['FK', 79, 71], ['FK', 83, 71], ['FK', 91, 71],
+    ['BL', 69, 65], ['MS', 145, 95], ['WL', 77, 71], ['WL', 161, 71],
+    ['SW', 137, 115], ['OL', 179, 102], ['MV', 115, 76], ['FS', 13, 13],
+  ]
+  const records = specs.map(([kind, size, field], i) => control(kind, size, field, u16(i % 2)))
+  // Both potential CB fields contain valid but different handles.
+  records.push(combo(78, 0, 1, 0), combo(180, 2, 1, 0))
+  const s = readSections(fixture({ records: [records, []], count: 0 }))
+  assert.deepEqual(s.warnings, [])
+  assert.deepEqual(s.controls.map(c => [c.textUse, c.textRefOff - c.off, c.textHandle]), [
+    ...specs.map(([, , field], i) => ['display', field, i % 2]),
+    ['display', 24, 1], ['display', 45, 0],
+  ])
+})
+
+test('unsupported layouts, wrong target kinds, sentinels and truncated prefixes do not assign windows', () => {
+  const records = [
+    control('WL', 98, 71, u16(0)), control('TS', 98, 93, u16(0)), control('ZZ', 99, 93, u16(0)),
+    control('BL', 69, 65, u16(0xffff)), control('FK', 79, 71, u16(99)), control('FS', 13, 13, u16(1)),
+    combo(30, 0, 0, 0), combo(78, 2, 0, 0), combo(180, 9, 0, 0), combo(180, 2, 0, 0, 5),
+  ]
+  const resources = [handle(['零号句柄']), concat([ascii('HA\x01'), u16(0)])]
+  const s = readSections(fixture({ records: [records, []], resources, count: 0 }))
+  assert.equal(s.controls.length, records.length)
+  assert.ok(s.controls.every(c => c.textHandle === undefined && c.textRefOff === undefined && c.textUse === undefined))
+})
+
+test('exports distinct resource and window identities, multiple display uses and independent event uses', t => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'ebpro-owners-'))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const el = index => control('EL', 233, 113, u16(index))
+  const first = [control('TS', 99, 93, u16(0)), combo(78, 0, 0, 2), control('FK', 79, 71, u16(1)), el(3), el(4)]
+  const second = [control('BL', 69, 65, u16(0)), control('TS', 99, 93, u16(3))]
+  const resources = [handle(['状态一', '状态二']), handle(['同名']), handle(['同名']), handle(['共享事件']), handle(['仅事件'])]
+  const input = path.join(dir, 'project')
+  const out = path.join(dir, 'out')
+  fs.writeFileSync(input, fixture({ records: [first, second], resources, count: 2 }))
+  const cli = fileURLToPath(new URL('../assets/ebpro-decode.mjs', import.meta.url))
+  const result = spawnSync(process.execPath, [cli, input, out], { encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  const stats = JSON.parse(fs.readFileSync(path.join(out, '08-统计.json')))
+  assert.equal(stats.evidence.screenText, 'control-handle')
+  assert.deepEqual(stats.objects.map(o => o.windowIds), [[7, 23], [7], [], [23], []])
+  assert.deepEqual(stats.objects.map(o => o.screenSource), ['BL+CB+TS', 'FK', undefined, 'TS', undefined])
+  assert.deepEqual(stats.screens.map(s => s.textObjects), [2, 2])
+  assert.deepEqual(stats.events.map(e => e.handle), [3, 4])
+  assert.equal(stats.counts.nonEventTextObjects, 3)
+  assert.equal(stats.counts.screenTextObjects, 3)
+  assert.equal(stats.counts.unassignedTextObjects, 1)
+  const tsv = name => fs.readFileSync(path.join(out, name), 'utf8').trimEnd().split('\n').slice(1).map(row => row.split('\t'))
+  assert.deepEqual(tsv('11-文字对象.tsv').map(r => r[13]), ['BL+CB+TS', 'BL+CB+TS', 'FK', '待确认', 'TS'])
+  assert.deepEqual(tsv('15-窗口控件.tsv').map(r => r.slice(9)), [
+    ['93', '画面'], ['24', '画面'], ['71', '画面'], ['113', '事件'], ['113', '事件'], ['65', '画面'], ['93', '画面'],
+  ])
+  assert.match(fs.readFileSync(path.join(out, 'HMI解码报告.md'), 'utf8'), /非事件文字对象 3 \/ 已归属 2 \/ 待确认 1/)
 })
 
 test('file, package directory, auto CLI, TSV escaping and reused output directory', t => {

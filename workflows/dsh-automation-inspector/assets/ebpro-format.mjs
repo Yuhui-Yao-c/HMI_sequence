@@ -173,16 +173,45 @@ function readHandles(buf, runtime, eventAt) {
 // An address must match both the TG group and the type of the indexed tag.
 const addressFields = { NE: [19, 82], BL: [15, 36], TS: [15, 36, 57], WL: [15, 75], EL: [28] }
 
+// Field offsets start at the two-byte control type. Sizes are the values in
+// the record's length field (the total on disk is two bytes larger).
+const textLayouts = {
+  TS: { sizes: [99], field: 93 },
+  FK: { sizes: [79, 83, 91], field: 71 },
+  BL: { sizes: [69], field: 65 },
+  MS: { sizes: [145], field: 95 },
+  WL: { sizes: [77, 161], field: 71 },
+  SW: { sizes: [137], field: 115 },
+  OL: { sizes: [179], field: 102 },
+  MV: { sizes: [115], field: 76 },
+  FS: { sizes: [13], field: 13 },
+  EL: { sizes: [233], field: 113 },
+}
+
+function textHandleField(buf, { type, size, off }) {
+  if (type === 'TX') return 15 // All supported TX variants share this prefix.
+  if (type === 'CB') {
+    // The tail is variable. The long prefix contains a 21-byte address field.
+    // Only the two confirmed prefix forms and their tested size bounds apply.
+    if (size >= 55 && buf[off + 17] === 0) return 24
+    if (size >= 98 && buf[off + 17] === 2 && buf.readUInt16LE(off + 18) === 6) return 45
+    return null
+  }
+  const layout = textLayouts[type]
+  return layout?.sizes.includes(size) ? layout.field : null
+}
+
 function resolveControls(buf, controls, handles, tags) {
   for (const ctrl of controls) {
     const { type, off, size } = ctrl
-    const ref = type === 'TX' ? 15 : type === 'EL' && size === 233 ? 113 : null
+    const ref = textHandleField(buf, ctrl)
     if (handles && ref !== null && ref + 2 <= size + 2) {
       const index = buf.readUInt16LE(off + ref)
       const handle = handles[index]
-      if (handle && (handle.kind === 4 || handle.kind === 20)) {
+      if (index !== 0xffff && handle && (handle.kind === 4 || handle.kind === 20)) {
         ctrl.textHandle = index
         ctrl.textRefOff = off + ref
+        ctrl.textUse = type === 'EL' ? 'event' : 'display'
       }
     }
     if (!tags) continue

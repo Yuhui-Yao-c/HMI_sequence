@@ -31,6 +31,6 @@ dsh plugin --profile web add (Resolve-Path "./local-run/$package").Path
 /hmi-decode-workflow 请调用 hmi-decode 解析 source/mt8000/project，输出到 local-run/result，再读取 HMI解码报告.md，核对窗口、事件、文字库和 PLC 标签数。
 ```
 
-威纶通解码器支持 Bash 和 PowerShell。工程目录 `source/`、`source/mt8000/` 和无扩展名的运行文件均可直接读取。输出中的 `10-画面.tsv` 按窗口编号列出画面，`12-报警事件.tsv` 列出经引用核实的事件，`16-控件标签引用.tsv` 可按窗口编号查 PLC 基标签。完整数据与文件偏移在 `08-统计.json`。本机的运行结果存放于 `local-run/`。
+威纶通解码器支持 Bash 和 PowerShell。工程目录 `source/`、`source/mt8000/` 和无扩展名的运行文件均可直接读取。输出中的 `10-画面.tsv` 按窗口编号列出画面。`11-文字对象.tsv` 给出各状态文本的窗口和控件类型，按句柄索引、窗口编号可在 `15-窗口控件.tsv` 回查引用位置。`12-报警事件.tsv` 列出经引用核实的事件，`16-控件标签引用.tsv` 可按窗口编号查 PLC 基标签。完整数据与文件偏移在 `08-统计.json`。本机的运行结果存放于 `local-run/`。
 
 实测结果、复现命令和 11 条工程报警文字复核项见 [MT8000 工程解析与核验](reports/mt8000/README.md)。

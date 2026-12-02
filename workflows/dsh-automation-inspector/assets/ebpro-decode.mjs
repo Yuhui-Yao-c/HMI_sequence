@@ -140,9 +140,11 @@ function collect(buf, sections) {
   const eventOffsets = new Set((events || []).map(e => e.off))
   const owners = new Map()
   for (const c of controls) {
-    if (c.type !== 'TX' || c.textHandle === undefined) continue
-    if (!owners.has(c.textHandle)) owners.set(c.textHandle, new Set())
-    owners.get(c.textHandle).add(c.windowId)
+    if (c.textUse !== 'display') continue
+    if (!owners.has(c.textHandle)) owners.set(c.textHandle, { windows: new Set(), types: new Set() })
+    const owner = owners.get(c.textHandle)
+    owner.windows.add(c.windowId)
+    owner.types.add(c.type)
   }
 
   const objects = []
@@ -158,11 +160,13 @@ function collect(buf, sections) {
       })
     }
     if (!recs.length) continue
-    const windowIds = [...(owners.get(item.index) || [])]
+    const owner = owners.get(item.index)
+    const windowIds = owner ? [...owner.windows] : []
     const role = eventOffsets.has(item.off) ? 'event'
       : events === null && item.type === 0x0401 ? 'event-candidate' : 'text'
     objects.push({ off: item.off, type: item.type, handle: item.index ?? null,
       handleKind: item.kind ?? null, windowIds, screen: windowIds.map(id => names?.get(id)?.name || '#' + id).join('、'),
+      screenSource: owner ? [...owner.types].sort().join('+') : undefined,
       role, recs })
   }
   const lang = languages(objects)
@@ -255,12 +259,14 @@ function main() {
   ]))
   const counts = { screens: sections.names || runtime || screens.length ? screens.length : null,
     screenTextObjects: texts.filter(o => o.windowIds.length || o.screenSource).length,
+    nonEventTextObjects: sections.events === null ? null : objects.filter(o => o.role === 'text').length,
     textObjects: objects.length, unassignedTextObjects: texts.filter(o => !o.windowIds.length && !o.screenSource).length,
     events: sections.events === null ? null : events.length, eventCandidates: candidates.length,
     library: sections.library?.length ?? null, plcTags: sections.tags?.entries.length ?? null,
     controlRecords: runtime ? controls.length : null, tagBindings: runtime && sections.tags ? bindings.length : null }
   const evidence = { windows: sections.names ? 'WINAME' : runtime ? 'WINDOW' : screens[0]?.source || 'unavailable',
     resources: sections.handles ? 'HANDLE' : 'legacy-scan', events: sections.eventSource,
+    screenText: runtime && sections.handles ? 'control-handle' : screens[0]?.source === 'title-heuristic' ? 'title-heuristic' : 'unavailable',
     declaredEvents: sections.declared, tagGroup: sections.tags ? 1 : null, warnings }
   const stat = { source: { exob: { path: exob, size: buf.length, mtime: fmtTime(fs.statSync(exob).mtime),
     sha256: createHash('sha256').update(buf).digest('hex') }, emtp: emtpMeta(emtp) },
@@ -272,7 +278,7 @@ function main() {
     screens.map(s => [s.name, s.id, s.textObjects, hex(s.off), s.source, s.width, s.height, s.controlCount])))
   files.set('11-文字对象.tsv', tsv(['所属画面', '类型码', '语言槽', '文字', '度量x', '度量y', '宽', '高', '对象偏移', '窗口编号', '句柄索引', '状态序号', '文字偏移', '归属依据'],
     texts.flatMap(o => o.recs.map(r => [o.screen, code(o.type), r.lang, r.text, r.x, r.y, r.w, r.h, hex(o.off),
-      o.windowIds.join(','), o.handle, r.state, hex(r.at), o.windowIds.length ? 'TX' : o.screenSource || '待确认']))))
+      o.windowIds.join(','), o.handle, r.state, hex(r.at), o.screenSource || '待确认']))))
   files.set('12-报警事件.tsv', tsv(['对象偏移', '语言槽', '文本', '事件记录偏移', '句柄索引', '编号', '分类码', '类别'],
     events.flatMap(e => (byOff.get(e.off)?.recs || [{ text: '' }]).map(r =>
       [hex(e.off), r.lang, r.text, hex(e.controlOff), e.handle, ...alarmFields(r.text)]))))
@@ -280,9 +286,10 @@ function main() {
     library.map(l => [l.name, l.s1, l.s2, hex(l.off)])))
   files.set('14-PLC标签.tsv', tsv(['首组索引', 'PLC标签', '名称偏移', '类型码'],
     tags.map(t => [t.index, t.name, hex(t.off), hex(t.typeCode)])))
-  files.set('15-窗口控件.tsv', tsv(['窗口编号', '画面名', '窗口内序号', '记录类型', '记录偏移', '记录字节数', '文字句柄索引', '句柄引用偏移', '文字对象偏移'],
+  files.set('15-窗口控件.tsv', tsv(['窗口编号', '画面名', '窗口内序号', '记录类型', '记录偏移', '记录字节数', '文字句柄索引', '句柄引用偏移', '文字对象偏移', '句柄字段相对偏移', '文字用途'],
     controls.map(c => [c.windowId, sections.names?.get(c.windowId)?.name, c.ordinal, c.type, hex(c.off),
-      c.size + 2, c.textHandle, hex(c.textRefOff), hex(sections.handles?.[c.textHandle]?.off)])))
+      c.size + 2, c.textHandle, hex(c.textRefOff), hex(sections.handles?.[c.textHandle]?.off),
+      c.textRefOff === undefined ? '' : c.textRefOff - c.off, { display: '画面', event: '事件' }[c.textUse]])))
   files.set('16-控件标签引用.tsv', tsv(['窗口编号', '画面名', '记录类型', '控件偏移', '字段相对偏移', '标签索引偏移', '首组索引', 'PLC标签', '标签名称偏移', '类型码'], bindings))
   files.set('17-待核对事件.tsv', tsv(['对象偏移', '语言槽', '候选文字'],
     candidates.flatMap(o => o.recs.map(r => [hex(o.off), r.lang, r.text]))))
@@ -295,7 +302,7 @@ function main() {
     '# EasyBuilder Pro 编译工程格式说明', '',
     '- WINAME 以窗口编号建表，同名页面分别保留。WINDOW 中每个 WI 给出本窗口的记录数，控件按类型和记录长度遍历。系统窗口可以只有编号。',
     '- HANDLE 按资源序号定位。已验证布局的文本状态由 21 字节头、16 位文本长度对应的 UTF-8 字节和一个零字节组成，空状态也占结束字节。文字度量与语言槽列沿用原始字段含义，语言识别为推测。',
-    '- TX 引用的句柄给出已确认的文字归属，可关联多个窗口。目录缺失时旧布局可用标题启发式，依据单列标记。未取得引用的文字保留在明细中。',
+    '- 画面控件按已识别的记录布局读取文字句柄。11 表按非空文字状态列明窗口编号和引用控件类型。一个资源可以出现在多个窗口，15 表按句柄索引逐条列出对应控件、引用偏移和用途。待确认表示缺少已识别的画面控件引用。目录缺失时的标题推定单列标记。',
     '- EL 配置的文本引用与 EVENT_LOG 数量交叉核验。字段缺失、未编号和备用的事件仍按配置计数。缺少可核实的事件边界时，疑似文本单列，结构化统计用 null 表示未知。',
     '- LABE_LIB 按声明条数和三个实际字节长度读取。TAG_DATA 当前导出首个 TG 标签组。控件的已支持地址字段需同时匹配组标识、索引范围与标签类型码。输出基标签和字段偏移，数组元素、读写方向及运行时状态需要另行核对。',
     '- 15 表含窗口属性、事件和界面控件记录。16 表每行对应一个已核实的引用字段，一个控件可以有多行。其余布局可以在 15 表按偏移查找。',
@@ -306,6 +313,8 @@ function main() {
     '- 文件 ' + md(path.basename(exob)) + '，' + buf.length + ' 字节',
     '- SHA-256 ' + stat.source.exob.sha256,
     '- 规模 ' + scale,
+    ...(counts.nonEventTextObjects === null ? [] : ['- 非事件文字对象 ' + counts.nonEventTextObjects +
+      ' / 已归属 ' + (counts.nonEventTextObjects - counts.unassignedTextObjects) + ' / 待确认 ' + counts.unassignedTextObjects]),
     '- 窗口记录 ' + known(counts.controlRecords) + ' 条，已核实控件标签引用 ' + known(counts.tagBindings) + ' 处。',
     '- 事件依据 ' + evidence.events + '，窗口依据 ' + evidence.windows + '。独立文字资源共 ' + objects.length + ' 个。',
   ]

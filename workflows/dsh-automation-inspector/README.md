@@ -140,7 +140,7 @@ dsh plugin --profile web add github:taoziliyouchong/dsh-plc-decode
 ## 已知边界
 
 - 触摸屏工程：`.hmismart` 是 SQL Server 数据库文件，画面 / 元件 / 文本的归属链从表里 join 出来；本机没有 LocalDB 时退回二进制扫描，只能出对象名与无归属文本，拿不到画面归属。旁系 `{{GUID}}.data`（ES2RT 序列化流）仍可补变量名、控件名与绑定候选。繁易工程若没建变量，控件地址只在 `Bin\fshmi.bin` 的动作表里；昆仑通态工程需本机有 `.mcp` 样本才能验证。
-- 威纶通 EasyBuilder Pro 读取编译时的工程。可输入无扩展名的 MT8000 运行文件或配有编译文件的 .emtp。已验证布局按 WINAME/WINDOW 识别窗口，按 TX 句柄定位文字，按 EL 引用及 EVENT_LOG 声明数确定事件。旧布局的标题推定会单独标明。文字框度量、PLC 基标签和字段偏移均保留供核对。
+- 威纶通 EasyBuilder Pro 读取编译时的工程。可输入无扩展名的 MT8000 运行文件或配有编译文件的 .emtp。已验证布局按 WINAME/WINDOW 识别窗口，按画面控件的文字句柄定位各状态文本。11 号表列出窗口和来源控件类型，15 号表保留每次引用的控件与字段偏移。按 EL 引用及 EVENT_LOG 声明数确定事件。旧布局的标题推定会单独标明。文字框度量、PLC 基标签和字段偏移均保留供核对。
 - 台达 DIAScreen：元件 `Type` / `SubType` 是控件类型码，没有对照表，按地址与文字判用途；图片是元素贴图，不是整屏截图（整屏外观要按元件坐标拼，不在解码范围）。
 - 库块调用区（如 MBUS_MSG 的 Slave / RW / Addr / Count / DataPtr）的引脚级实参解不出，工具会明确说明，不猜。
 - 加密或特殊压缩的工程可能解不出；解码器会报错而不是给出半真结果。

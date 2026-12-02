@@ -9,6 +9,7 @@ import re
 import struct
 import tempfile
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 
@@ -155,6 +156,7 @@ def write_csv(archive, name, header, rows):
 def audit_current(data, stats, windows, labels, tags, events):
     """Validate the declared sizes and every exported reference against this fixture."""
     counts = stats["counts"]
+    expanded = stats["evidence"].get("screenText") == "control-handle"
     require(stats["source"]["exob"]["sha256"] == hashlib.sha256(data).hexdigest(), "DSH SHA-256 mismatch")
     require(stats["evidence"]["events"] == "EL+EVENT_LOG" and not stats["evidence"]["warnings"], "Unverified sections")
     require([(s["id"], s["name"], s["off"]) for s in stats["screens"]] == windows, "Incomplete window directory")
@@ -197,6 +199,8 @@ def audit_current(data, stats, windows, labels, tags, events):
     controls = iter(stats["controls"])
     runtime = []
     owners = {}
+    owner_types = {}
+    new_display_refs = []
     event_links = []
     step_refs = {}
     binding_count = 0
@@ -212,17 +216,30 @@ def audit_current(data, stats, windows, labels, tags, events):
             end = pos + size + 2
             require(end <= handle_base and (c["windowId"], c["ordinal"], c["off"], c["type"], c["size"]) ==
                     (wid, ordinal, pos, typ, size), f"Window control mismatch at {hex(pos)}")
+            pointer = None
             if typ in ("EL", "TX"):
                 pointer = pos + (113 if typ == "EL" else 15)
+            elif expanded:
+                pointer = c.get("textRefOff")
+            if pointer is not None:
+                require(isinstance(pointer, int) and pos + 4 <= pointer and pointer + 2 <= end,
+                        f"Text pointer crosses record at {hex(pos)}")
                 index = u16(pointer)
-                require(pointer + 2 <= end and c.get("textRefOff") == pointer and c.get("textHandle") == index,
+                require(index < len(handles) and c.get("textRefOff") == pointer and c.get("textHandle") == index,
                         f"Text handle mismatch at {hex(pos)}")
                 handle_off = handles[index]
                 require(data[handle_off + 2] in (4, 20), "Referenced handle is not text")
+                if expanded:
+                    require(c.get("textUse") == ("event" if typ == "EL" else "display"), "Incorrect text use")
                 if typ == "EL":
                     event_links.append((pos, pointer, index, handle_off, wid))
                 else:
                     owners.setdefault(index, set()).add(wid)
+                    owner_types.setdefault(index, set()).add(typ)
+                    if typ != "TX" and handle_off in expected_text:
+                        new_display_refs.append((index, wid, ordinal, typ, pos, pointer, handle_off))
+            elif expanded:
+                require(c.get("textHandle") is None and c.get("textUse") is None, "Display use has no source field")
             refs = []
             for field in fields.get(typ, ()):
                 a = pos + field
@@ -253,12 +270,27 @@ def audit_current(data, stats, windows, labels, tags, events):
         i = obj["handle"]
         require(handles[i] == obj["off"] and set(obj["windowIds"]) == owners.get(i, set()), "Text ownership mismatch")
         require(obj["role"] == ("event" if handles[i] in event_offsets else "text"), "Incorrect text role")
+        if expanded:
+            require(obj.get("screenSource") == ("+".join(sorted(owner_types.get(i, ()))) or None),
+                    "Incorrect ownership evidence")
         assigned += bool(obj["windowIds"])
     expected_counts = {"screens": len(windows), "events": len(events), "eventCandidates": 0, "library": len(labels),
                        "plcTags": len(tags), "controlRecords": sum(r[3] for r in runtime),
                        "tagBindings": binding_count, "screenTextObjects": assigned, "textObjects": len(expected_text),
                        "unassignedTextObjects": sum(off not in event_offsets and not owners.get(i)
                                                     for i, off in enumerate(handles) if off in expected_text)}
+    window_counts = Counter(wid for i, ids in owners.items() if handles[i] in expected_text for wid in ids)
+    require(all(s["textObjects"] == window_counts[s["id"]] for s in stats["screens"]), "Window text count mismatch")
+    if expanded:
+        expected_counts["nonEventTextObjects"] = len(expected_text.keys() - event_offsets)
+        # Frozen from the pre-upgrade independent field audit, sorted by handle.
+        # Bind the control identity, field offset and exact target in each of 3,544 rows.
+        canonical = "".join(",".join(map(str, row)) + "\n" for row in sorted(new_display_refs)).encode("ascii")
+        require(len(new_display_refs) == 3544 and hashlib.sha256(canonical).hexdigest() ==
+                "e8bba97d9fe4d3983d721a3c3f8757e286b63e45d0f8f7e41b631a6aa97de12d",
+                "Display references differ from the independent MT8000 audit")
+        require([o["handle"] for o in stats["objects"] if o["role"] == "text" and not o["windowIds"]]
+                == [0, 1, 2, 3, 4], "Unexpected unresolved text handles")
     require(all(counts[k] == v for k, v in expected_counts.items()), "Summary counts differ from binary")
     expected_steps = {
         (113, "Application.MachineOpen.HMI_EQ.Init_Steps"): 30,
@@ -268,10 +300,11 @@ def audit_current(data, stats, windows, labels, tags, events):
         (1204, "Application.MachineOpen.HMI_EQ.Process_steps"): 12,
     }
     require(step_refs == expected_steps, "Step diagnosis window bindings changed")
-    return [{"window": w, "base_tag": t, "numeric_controls": n} for (w, t), n in sorted(step_refs.items())]
+    step_bindings = [{"window": w, "base_tag": t, "numeric_controls": n} for (w, t), n in sorted(step_refs.items())]
+    return step_bindings, handles
 
 
-def check_exports(directory, stats):
+def check_exports(directory, stats, handles):
     """Read the TSVs with independent quoting and escaping rules and compare their values."""
     decode = {"\\": "\\", "r": "\r", "n": "\n", "t": "\t"}
     def rows(name):
@@ -297,9 +330,10 @@ def check_exports(directory, stats):
     by_off = {o["off"]: o for o in objects}
     compare("10-画面.tsv", ((w["id"], w["name"], w["off"]) for w in stats["screens"]),
             lambda r: (int(r[1]), r[0], int(r[3], 16)))
-    compare("11-文字对象.tsv", ((r["text"], r["at"], o["handle"], tuple(o["windowIds"])) for o in objects
+    compare("11-文字对象.tsv", ((r["text"], r["at"], o["handle"], tuple(o["windowIds"]),
+            o.get("screenSource") or ("TX" if o["windowIds"] else "待确认")) for o in objects
             if o["role"] == "text" or o["windowIds"] for r in o["recs"]),
-            lambda r: (r[3], int(r[12], 16), int(r[10]), tuple(map(int, filter(None, r[9].split(","))))))
+            lambda r: (r[3], int(r[12], 16), int(r[10]), tuple(map(int, filter(None, r[9].split(",")))), r[13]))
     def alarm_row(event, record):
         value = record["text"]
         number = NUMBER.match(value)
@@ -312,8 +346,23 @@ def check_exports(directory, stats):
             lambda r: (*r[:3], int(r[3], 16)))
     compare("14-PLC标签.tsv", ((t["index"], t["name"], t["off"], t["typeCode"]) for t in stats["tags"]),
             lambda r: (int(r[0]), r[1], int(r[2], 16), int(r[3], 16)))
-    compare("15-窗口控件.tsv", ((c["windowId"], c["ordinal"], c["type"], c["off"], c["size"] + 2)
-            for c in stats["controls"]), lambda r: (int(r[0]), int(r[2]), r[3], int(r[4], 16), int(r[5])))
+    def control_row(c):
+        i = c.get("textHandle")
+        ref = c.get("textRefOff")
+        row = [c["windowId"], c["ordinal"], c["type"], c["off"], c["size"] + 2, i, ref,
+               handles[i] if i is not None else None]
+        if stats["evidence"].get("screenText") == "control-handle":
+            row += [ref - c["off"] if ref is not None else None, {"display": "画面", "event": "事件"}.get(c.get("textUse"), "")]
+        return row
+
+    def read_control(r):
+        row = [int(r[0]), int(r[2]), r[3], int(r[4], 16), int(r[5]),
+               *(int(value, 0) if value else None for value in r[6:9])]
+        if len(r) > 9:
+            row += [int(r[9]) if r[9] else None, r[10]]
+        return row
+
+    compare("15-窗口控件.tsv", (control_row(c) for c in stats["controls"]), read_control)
     compare("16-控件标签引用.tsv", ((c["windowId"], c["off"], r["off"], stats["tags"][r["index"]]["name"])
             for c in stats["controls"] for r in c.get("tagRefs", [])),
             lambda r: (int(r[0]), int(r[3], 16), int(r[5], 16), r[7]))
@@ -372,8 +421,12 @@ def main():
     }
     if current:
         raw_files += ("14-PLC标签.tsv", "15-窗口控件.tsv", "16-控件标签引用.tsv", "17-待核对事件.tsv")
-        summary["step_window_bindings"] = audit_current(data, stats, windows, labels, tags, events)
-        summary["export_rows"] = check_exports(args.dsh_output, stats)
+        summary["step_window_bindings"], handles = audit_current(data, stats, windows, labels, tags, events)
+        summary["export_rows"] = check_exports(args.dsh_output, stats, handles)
+        if stats["evidence"].get("screenText") == "control-handle":
+            summary["unassigned_display_text"] = [
+                {"handle": o["handle"], "offset": hex(o["off"]), "texts": [r["text"] for r in o["recs"]]}
+                for o in objects if o["role"] == "text" and not o["windowIds"]]
         summary["same_type_objects_outside_event_block"] = summary.pop("candidate_objects_outside_event_block")
         summary.pop("dsh_text_objects_before_first_screen")
     else:
