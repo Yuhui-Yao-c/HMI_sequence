@@ -27,3 +27,5 @@ dsh plugin --profile web add (Resolve-Path "./local-run/$package").Path
 ```
 
 报告和结构化统计分别写入 `local-run/result/HMI解码报告.md` 和 `local-run/result/08-统计.json`。`local-run/` 用于本机测试，Git 会忽略其中的工程副本、插件包和解码结果。
+
+本工程的窗口、事件、文字库和 PLC 标签核验结果，以及需要工程方核对的报警编号，见 [MT8000 工程解析与问题定位](reports/mt8000/README.md)。
