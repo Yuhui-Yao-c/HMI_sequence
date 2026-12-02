@@ -1,0 +1,7 @@
+url: https://github.com/taoziliyouchong/dsh-plc-decode
+name: taoziliyouchong/dsh-plc-decode
+category: tools
+description:
+  en: Reads PLC projects inside DSH — CoDeSys, Delta and Siemens S7-200 SMART projects come out as readable reports of the programs and variables inside.
+  zh: 在 DSH 里读 PLC 工程文件：CoDeSys、台达、西门子 SMART 工程里的程序与变量，读成能看的报告。
+icon: https://raw.githubusercontent.com/taoziliyouchong/dsh-plc-decode/main/assets/icon-180.png

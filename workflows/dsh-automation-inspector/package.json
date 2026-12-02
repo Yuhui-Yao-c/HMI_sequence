@@ -1,0 +1,70 @@
+{
+  "name": "dsh-plc-decode",
+  "version": "0.3.1",
+  "description": "在 DSH 里读工控工程文件：PLC（CoDeSys、台达、西门子 SMART）与触摸屏（西门子 WinCC flexible SMART、繁易 FStudio、欧姆龙 NB、昆仑通态 MCGS、威纶通 EasyBuilder Pro、台达 DIAScreen）里的程序、画面、控件、变量与地址，读成能查的报告与表。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "hmi.js",
+    "ladder.js",
+    "cordis.patch.yml",
+    "assets",
+    "scripts",
+    "README.md",
+    "README.en.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.1-alpha.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "plc",
+    "siemens",
+    "s7-200-smart",
+    "codesys",
+    "delta-dvp",
+    "ladder",
+    "hmi",
+    "touchscreen",
+    "wincc-flexible-smart",
+    "fstudio",
+    "omron",
+    "nb-designer",
+    "mcgs",
+    "weintek",
+    "easybuilder-pro",
+    "delta-diascreen",
+    "industrial-automation",
+    "leadshine",
+    "leadsysstudio",
+    "雷赛"
+  ],
+  "scripts": {
+    "smoke": "node scripts/smoke.mjs",
+    "check": "node --check index.js && node --check hmi.js && node --check ladder.js && node --check assets/decode-pack.mjs && node --check assets/hmismart-db.mjs && node --check assets/hmi-auto-decode.mjs && node --check assets/hmismart-decode.mjs && node --check assets/hmismart-diff.mjs && node --check assets/hmismart-report.mjs && node --check assets/nb-decode.mjs && node --check assets/mcgs-decode.mjs && node --check assets/ebpro-decode.mjs && node --check assets/dpa-decode.mjs && node --check assets/smart-lad.mjs && node --check assets/smart-net-trace.mjs && node --check assets/dvp-from-list.mjs && node --check assets/smart-opcal.mjs"
+  },
+  "author": "taoziliyouchong",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/taoziliyouchong/dsh-plc-decode"
+  },
+  "homepage": "https://github.com/taoziliyouchong/dsh-plc-decode#readme",
+  "bugs": {
+    "url": "https://github.com/taoziliyouchong/dsh-plc-decode/issues"
+  }
+}
