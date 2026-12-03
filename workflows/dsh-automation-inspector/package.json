@@ -1,6 +1,6 @@
 {
   "name": "dsh-plc-decode",
-  "version": "0.3.2-hmi.2",
+  "version": "0.3.2-hmi.3",
   "description": "在 DSH 里读工控工程文件：PLC（CoDeSys、台达、西门子 SMART）与触摸屏（西门子 WinCC flexible SMART、繁易 FStudio、欧姆龙 NB、昆仑通态 MCGS、威纶通 EasyBuilder Pro、台达 DIAScreen）里的程序、画面、控件、变量与地址，读成能查的报告与表。",
   "type": "module",
   "main": "index.js",
@@ -56,7 +56,7 @@
   "scripts": {
     "test:ebpro": "node --test scripts/test-ebpro.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "check": "node --check index.js && node --check hmi.js && node --check ladder.js && node --check assets/decode-pack.mjs && node --check assets/hmismart-db.mjs && node --check assets/hmi-auto-decode.mjs && node --check assets/hmismart-decode.mjs && node --check assets/hmismart-diff.mjs && node --check assets/hmismart-report.mjs && node --check assets/nb-decode.mjs && node --check assets/mcgs-decode.mjs && node --check assets/ebpro-decode.mjs && node --check assets/ebpro-format.mjs && node --check assets/ebpro-input.mjs && node --check assets/dpa-decode.mjs && node --check assets/smart-lad.mjs && node --check assets/smart-net-trace.mjs && node --check assets/dvp-from-list.mjs && node --check assets/smart-opcal.mjs"
+    "check": "node --check index.js && node --check hmi.js && node --check ladder.js && node --check assets/decode-pack.mjs && node --check assets/hmismart-db.mjs && node --check assets/hmi-auto-decode.mjs && node --check assets/hmismart-decode.mjs && node --check assets/hmismart-diff.mjs && node --check assets/hmismart-report.mjs && node --check assets/nb-decode.mjs && node --check assets/mcgs-decode.mjs && node --check assets/ebpro-decode.mjs && node --check assets/ebpro-format.mjs && node --check assets/ebpro-layout.mjs && node --check assets/ebpro-variables.mjs && node --check assets/ebpro-inspection.mjs && node --check assets/ebpro-input.mjs && node --check assets/dpa-decode.mjs && node --check assets/smart-lad.mjs && node --check assets/smart-net-trace.mjs && node --check assets/dvp-from-list.mjs && node --check assets/smart-opcal.mjs"
   },
   "author": "taoziliyouchong",
   "license": "MIT",

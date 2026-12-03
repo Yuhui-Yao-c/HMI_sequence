@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto'
 import { mt8000Project, compiledInDirectory, companion } from './ebpro-input.mjs'
 import { readSections, alarmFields } from './ebpro-format.mjs'
+import { inspectionFiles } from './ebpro-inspection.mjs'
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -268,12 +269,13 @@ function main() {
     resources: sections.handles ? 'HANDLE' : 'legacy-scan', events: sections.eventSource,
     screenText: runtime && sections.handles ? 'control-handle' : screens[0]?.source === 'title-heuristic' ? 'title-heuristic' : 'unavailable',
     declaredEvents: sections.declared, tagGroup: sections.tags ? 1 : null, warnings }
+  const inspection = inspectionFiles(buf, sections, objects, name, tsv)
   const stat = { source: { exob: { path: exob, size: buf.length, mtime: fmtTime(fs.statSync(exob).mtime),
     sha256: createHash('sha256').update(buf).digest('hex') }, emtp: emtpMeta(emtp) },
-    languages: lang, counts, evidence, screens, runtimeWindows: [...(runtime?.windows.values() || [])],
+    languages: lang, counts, evidence, inspection: inspection.counts, screens, runtimeWindows: [...(runtime?.windows.values() || [])],
     objects, events, library, tags, controls }
 
-  const files = new Map()
+  const files = inspection.files
   files.set('10-画面.tsv', tsv(['画面名', '窗口编号', '已关联文字对象数', '记录偏移', '依据', '宽', '高', '窗口记录数'],
     screens.map(s => [s.name, s.id, s.textObjects, hex(s.off), s.source, s.width, s.height, s.controlCount])))
   files.set('11-文字对象.tsv', tsv(['所属画面', '类型码', '语言槽', '文字', '度量x', '度量y', '宽', '高', '对象偏移', '窗口编号', '句柄索引', '状态序号', '文字偏移', '归属依据'],
@@ -306,6 +308,9 @@ function main() {
     '- EL 配置的文本引用与 EVENT_LOG 数量交叉核验。字段缺失、未编号和备用的事件仍按配置计数。缺少可核实的事件边界时，疑似文本单列，结构化统计用 null 表示未知。',
     '- LABE_LIB 按声明条数和三个实际字节长度读取。TAG_DATA 当前导出首个 TG 标签组。控件的已支持地址字段需同时匹配组标识、索引范围与标签类型码。输出基标签和字段偏移，数组元素、读写方向及运行时状态需要另行核对。',
     '- 15 表含窗口属性、事件和界面控件记录。16 表每行对应一个已核实的引用字段，一个控件可以有多行。其余布局可以在 15 表按偏移查找。',
+    '- 18 表的坐标来自控件记录，为带符号的窗口内左、上、右、下边界。保留画布外坐标，未知布局留空。底层窗口编号来自 WI。表格内的文字与数值控件同时核对类型内序号、单元格范围和控件中心。',
+    '- 19 表以首组标签索引区分变量，保留重复使用、附加字段和全部非空状态。相邻文字限同页指示灯与右侧静态文字互为唯一匹配。同一表格行的 I/O 标签还需点号一致。事件原文和控件共用文字分别标注。',
+    '- 20 表区分固定切页、弹窗、同址条件显示及返回、关闭。21 表按点号保留点表原文、状态及行首偏移；首组标签是否唯一匹配单列。窗口与变量.html 可离线打开。',
     '- TSV 每个逻辑记录占一个物理行。字段内反斜线、制表符、回车和换行分别写作 ' +
       ['\\\\', '\\t', '\\r', '\\n'].join('、') + '，引号按双引号规则处理。JSON 保留原文。', '',
   ].join('\n'))
@@ -316,6 +321,8 @@ function main() {
     ...(counts.nonEventTextObjects === null ? [] : ['- 非事件文字对象 ' + counts.nonEventTextObjects +
       ' / 已归属 ' + (counts.nonEventTextObjects - counts.unassignedTextObjects) + ' / 待确认 ' + counts.unassignedTextObjects]),
     '- 窗口记录 ' + known(counts.controlRecords) + ' 条，已核实控件标签引用 ' + known(counts.tagBindings) + ' 处。',
+    '- [窗口与变量](窗口与变量.html) 可按窗口选控件，也可从变量或中文定位原窗口。有坐标的控件 ' + known(inspection.counts.positionedControls) + ' 个，具名窗口绑定的不同首组标签 ' + known(inspection.counts.namedWindowTags) + ' 个。',
+    '- 固定切页及弹窗动作 ' + known(inspection.counts.fixedLinks) + ' 条，同址条件显示 ' + known(inspection.counts.conditionalLinks) + ' 条。结构明细见 18–21 号表。',
     '- 事件依据 ' + evidence.events + '，窗口依据 ' + evidence.windows + '。独立文字资源共 ' + objects.length + ' 个。',
   ]
   if (emtp && fs.statSync(emtp).mtimeMs > fs.statSync(exob).mtimeMs + 60000) report.push('- 工程文件比编译产物新，请核对编译版本。')

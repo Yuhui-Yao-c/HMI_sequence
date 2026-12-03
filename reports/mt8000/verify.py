@@ -196,6 +196,54 @@ def audit_current(data, stats, windows, labels, tags, events):
     start = starts[0]
     pos = start + 12
     fields = {"NE": (19, 82), "BL": (15, 36), "TS": (15, 36, 57), "WL": (15, 75), "EL": (28,)}
+    with_layout = "inspection" in stats
+    extra_fields = {
+        "MS": ((145,), (15, 36)), "MV": ((115,), (15,)), "SW": ((137,), (15,)),
+        "OL": ((179,), (15, 36)), "BG": ((185,), (15,)),
+        "AE": ((133, 134, 135, 136), (19, 61)), "WC": ((41, 42, 53, 54), (16,)),
+    }
+
+    def combo_fields(pos, size):
+        end = pos + size + 2
+        anchor = None
+        if size >= 55 and data[pos + 17] == 0:
+            anchor = 24
+        elif size >= 98 and data[pos + 17] == 2 and u16(pos + 18) == 6:
+            anchor = 45
+        prefix = [17] if anchor == 45 else []
+        if anchor is None or data[pos + anchor + 2] not in (0, 1):
+            return prefix, {}
+        cursor = pos + anchor + (33 if data[pos + anchor + 2] else 11)
+        actions = {}
+        def take(fmt):
+            nonlocal cursor
+            size = struct.calcsize(fmt)
+            if cursor + size > end:
+                raise ValueError("CB field extends past record")
+            result = struct.unpack_from(fmt, data, cursor)
+            cursor += size
+            return result
+        try:
+            phases, = take("<H")
+            if not 1 <= phases <= 3:
+                return prefix, {}
+            for phase in range(phases):
+                for _ in range(take("<I")[0]):
+                    for _ in range(take("<I")[0]):
+                        for _ in range(take("<I")[0]):
+                            op, version, length = take("<HHI")
+                            if version != 10 or cursor + length > end:
+                                return prefix, {}
+                            if op in (100, 101, 102) and length == 23 and u16(cursor) == 1:
+                                actions[cursor + 2 - pos] = (op, phase)
+                            cursor += length
+            footer, = take("<I")
+            if cursor + footer != end:
+                return prefix, {}
+        except ValueError:
+            return prefix, {}
+        return prefix + list(actions), actions
+
     controls = iter(stats["controls"])
     runtime = []
     owners = {}
@@ -241,7 +289,13 @@ def audit_current(data, stats, windows, labels, tags, events):
             elif expanded:
                 require(c.get("textHandle") is None and c.get("textUse") is None, "Display use has no source field")
             refs = []
-            for field in fields.get(typ, ()):
+            supported = fields.get(typ, ())
+            actions = {}
+            if with_layout and typ in extra_fields and size in extra_fields[typ][0]:
+                supported = extra_fields[typ][1]
+            if with_layout and typ == "CB":
+                supported, actions = combo_fields(pos, size)
+            for field in supported:
                 a = pos + field
                 if a + 11 > end or data[a] != device or u16(a + 1) != 6:
                     continue
@@ -253,6 +307,9 @@ def audit_current(data, stats, windows, labels, tags, events):
                         step_refs[key] = step_refs.get(key, 0) + 1
             require([(r["field"], r["off"], r["index"]) for r in c.get("tagRefs", [])] == refs,
                     f"Control tag reference mismatch at {hex(pos)}")
+            for ref in c.get("tagRefs", []):
+                if ref["field"] in actions:
+                    require((ref.get("opcode"), ref.get("phase")) == actions[ref["field"]], "CB action mismatch")
             binding_count += len(refs)
             pos = end
     require(pos == handle_base and next(controls, None) is None, "Window controls do not exhaust WINDOW")
@@ -370,6 +427,52 @@ def check_exports(directory, stats, handles):
     return result
 
 
+def audit_inspection(data, stats, folder):
+    """Replay geometry, navigation, original tag captions and I/O line offsets."""
+    controls = {(c["windowId"], c["ordinal"]): c for c in stats["controls"]}
+    placed = [c for c in controls.values() if "box" in c]
+    for c in placed:
+        field = 9 if c["type"] in ("TB", "CB", "OV") else 7
+        require(tuple(c["box"]) == struct.unpack_from("<4h", data, c["off"] + field), "Geometry differs from binary")
+    counts = stats["inspection"]
+    require(len(placed) == counts["positionedControls"] and len({c["windowId"] for c in placed}) == counts["layoutWindows"],
+            "Geometry counts differ")
+
+    def rows(name):
+        with (folder / name).open(encoding="utf-8", newline="") as stream:
+            return list(csv.DictReader(stream, delimiter="\t"))
+
+    nav = rows("20-窗口跳转.tsv")
+    for n in nav:
+        field = n["条件目标字段偏移"] or n["动作字段偏移"]
+        if n["目标窗口"]:
+            require(struct.unpack_from("<H", data, int(field, 16))[0] == int(n["目标窗口"]), "Navigation target mismatch")
+    require({(n["来源窗口"], n["按钮序号"], n["目标窗口"]) for n in nav} >=
+            {("20", "28", "401"), ("400", "5", "433"), ("433", "1", "425")}, "Missing manual navigation path")
+    require(controls[425, 11]["box"] == [261, 509, 436, 604], "Home button geometry changed")
+    for wid, expected in [(113, 62), (1203, 70), (1204, 6)]:
+        linked = [cell for c in controls.values() if c["windowId"] == wid for cell in c.get("grid", {}).get("cells", []) if "control" in cell]
+        require(len(linked) == expected, "Step diagnostic table mismatch")
+
+    variables = rows("19-变量文字索引.tsv")
+    found = {(r["窗口编号"], r["绑定控件序号"], r["PLC标签"], r["依据"], r["原文"]) for r in variables}
+    require({
+        ("425", "11", "Application.Station.EM01V.Axis_X1.In.Home_HMI", "同控件原文", "回原"),
+        ("425", "38", "Application.Station.EM01V.Axis_X1.Out.Homed", "右侧相邻文字（推定）", "回原完成"),
+        ("159", "8", "Application.Station.EM01V.Cy_Location1.In.Manual_R", "组合键动作字段", "回退"),
+    } <= found, "Missing source window/variable captions")
+    points = rows("21-点表.tsv")
+    for row in points:
+        pos = int(row["行首偏移"], 16)
+        require(data.startswith(row["I/O点号"].encode("ascii"), pos), "I/O point address mismatch")
+        end = min(x for x in (data.find(b"\n", pos), data.find(b"\x00", pos)) if x >= 0)
+        require(data[pos:end].decode("utf-8").strip()[7:].strip() == row["点位文字"], "I/O point caption mismatch")
+    require(len({row["I/O点号"] for row in points}) == 8192, "Point directory incomplete")
+    require({(r["I/O点号"], r["首组PLC标签"]) for r in points} >=
+            {("X060105", "Application.MachineOpen.X[6,1,5]"), ("Y010101", "")}, "Point/tag join mismatch")
+    return counts
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
@@ -423,6 +526,9 @@ def main():
         raw_files += ("14-PLC标签.tsv", "15-窗口控件.tsv", "16-控件标签引用.tsv", "17-待核对事件.tsv")
         summary["step_window_bindings"], handles = audit_current(data, stats, windows, labels, tags, events)
         summary["export_rows"] = check_exports(args.dsh_output, stats, handles)
+        if "inspection" in stats:
+            raw_files += ("18-窗口布局.tsv", "19-变量文字索引.tsv", "20-窗口跳转.tsv", "21-点表.tsv", "窗口与变量.html")
+            summary["window_variable_inspection"] = audit_inspection(data, stats, args.dsh_output)
         if stats["evidence"].get("screenText") == "control-handle":
             summary["unassigned_display_text"] = [
                 {"handle": o["handle"], "offset": hex(o["off"]), "texts": [r["text"] for r in o["recs"]]}

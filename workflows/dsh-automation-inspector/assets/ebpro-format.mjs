@@ -188,7 +188,7 @@ const textLayouts = {
   EL: { sizes: [233], field: 113 },
 }
 
-function textHandleField(buf, { type, size, off }) {
+export function textHandleField(buf, { type, size, off }) {
   if (type === 'TX') return 15 // All supported TX variants share this prefix.
   if (type === 'CB') {
     // The tail is variable. The long prefix contains a 21-byte address field.
@@ -199,6 +199,68 @@ function textHandleField(buf, { type, size, off }) {
   }
   const layout = textLayouts[type]
   return layout?.sizes.includes(size) ? layout.field : null
+}
+
+// Each CB action has a length. No byte search or partial decoding after an invalid tail.
+function comboActions(buf, c) {
+  const anchor = textHandleField(buf, c)
+  if (anchor === null) return null
+  const flag = buf[c.off + anchor + 2], end = c.off + c.size + 2
+  if (flag !== 0 && flag !== 1) return null
+  let p = c.off + anchor + (flag ? 33 : 11)
+  if (p + 2 > end) return null
+  const phases = buf.readUInt16LE(p), actions = []
+  if (phases < 1 || phases > 3) return null
+  p += 2
+  function readCount(minSize) {
+    if (p + 4 > end) return -1
+    const n = buf.readUInt32LE(p)
+    p += 4
+    return n * minSize <= end - p ? n : -1
+  }
+  for (let phase = 0; phase < phases; phase++) {
+    const runs = readCount(4)
+    if (runs < 0) return null
+    for (let run = 0; run < runs; run++) {
+      const groups = readCount(4)
+      if (groups < 0) return null
+      for (let group = 0; group < groups; group++) {
+        const count = readCount(8)
+        if (count < 0) return null
+        for (let i = 0; i < count; i++) {
+          if (p + 8 > end) return null
+          const opcode = buf.readUInt16LE(p), version = buf.readUInt16LE(p + 2), n = buf.readUInt32LE(p + 4)
+          p += 8
+          if (version !== 10 || p + n > end) return null
+          if (opcode === 300 && n === 5 && buf[p] === 1 && buf.readUInt16LE(p + 1) === 0) {
+            actions.push({ kind:'组合键切页', target:buf.readUInt16LE(p+3), off:p+3, phase })
+          } else if ([100,101,102].includes(opcode) && n === 23 && buf.readUInt16LE(p) === 1) {
+            actions.push({ opcode, off:p+2, phase })
+          }
+          p += n
+        }
+      }
+    }
+  }
+  return p + 4 <= end && p + 4 + buf.readUInt32LE(p) === end ? actions : null
+}
+
+// Only these tested fixed record variants contain the additional address slots.
+const extraAddressLayouts = {
+  MS: { sizes:[145], fields:[15,36] }, MV: { sizes:[115], fields:[15] },
+  SW: { sizes:[137], fields:[15] }, OL: { sizes:[179], fields:[15,36] },
+  BG: { sizes:[185], fields:[15] }, AE: { sizes:[133,134,135,136], fields:[19,61] },
+  WC: { sizes:[41,42,53,54], fields:[16] },
+}
+
+function readTagRef(buf, tags, ctrl, field, action) {
+  if (field + 11 > ctrl.size + 2) return
+  const p = ctrl.off + field
+  if (buf[p] !== tags.device || buf.readUInt16LE(p + 1) !== 6) return
+  const index = buf.readUInt32LE(p + 3), tag = tags.entries[index]
+  if (!tag || tag.typeCode !== buf.readUInt32LE(p + 7)) return
+  ctrl.tagRefs ??= []
+  ctrl.tagRefs.push({ field, off:p + 3, index, ...action })
 }
 
 function resolveControls(buf, controls, handles, tags) {
@@ -214,17 +276,17 @@ function resolveControls(buf, controls, handles, tags) {
         ctrl.textUse = type === 'EL' ? 'event' : 'display'
       }
     }
+    if (type === 'CB') {
+      const actions = comboActions(buf,ctrl)
+      if (actions) ctrl.comboActions = actions
+    }
     if (!tags) continue
-    for (const field of addressFields[type] || []) {
-      if (field + 11 > size + 2) continue
-      const p = off + field
-      if (buf[p] !== tags.device || buf.readUInt16LE(p + 1) !== 6) continue
-      const index = buf.readUInt32LE(p + 3)
-      const tag = tags.entries[index]
-      if (tag && tag.typeCode === buf.readUInt32LE(p + 7)) {
-        ctrl.tagRefs ??= []
-        ctrl.tagRefs.push({ field, off: p + 3, index })
-      }
+    const layout = extraAddressLayouts[type]
+    const fields = layout?.sizes.includes(size) ? layout.fields : addressFields[type] || []
+    for (const field of fields) readTagRef(buf,tags,ctrl,field)
+    if (type === 'CB' && ref === 45) readTagRef(buf,tags,ctrl,17)
+    for (const a of ctrl.comboActions || []) {
+      if (a.opcode !== undefined) readTagRef(buf,tags,ctrl,a.off-off,{ opcode:a.opcode, phase:a.phase })
     }
   }
 }

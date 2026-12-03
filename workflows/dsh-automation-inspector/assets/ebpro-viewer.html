@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>HMI 窗口与变量</title>
+<style>
+:root{font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#20343b;background:#f3f6f6;--edge:#cdd8d9;--accent:#086459}*{box-sizing:border-box}body{margin:0}header{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 24px;background:#183c3b;color:white}h1{font-size:21px;margin:0}h2{font-size:20px;margin:0 0 8px}h3{font-size:15px;margin:15px 0 6px;color:#305458}header nav{display:flex;gap:6px}button,input,select{font:inherit}button{cursor:pointer;color:var(--accent);background:#fff;border:1px solid var(--edge);border-radius:4px;padding:4px 10px;text-align:left}button:hover,button.active{border-color:var(--accent);background:#e2f2ed}header button{background:transparent;color:#edf6f5;border-color:#82a09c}header button.active{background:#edf6f5;color:#164d43}input[type=search],select{width:100%;border:1px solid #afc0bf;background:white;border-radius:4px;padding:7px;color:inherit}main{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);min-height:calc(100vh - 67px)}aside{border-right:1px solid var(--edge);background:#f9fbfa;padding:16px 12px;min-width:0}#list{max-height:72vh;overflow:auto}.row{display:block;width:100%;border:0;border-bottom:1px solid #e1e8e7;border-radius:0;background:transparent;padding:7px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;color:#50676a}article{padding:17px 20px;min-width:0}.card{background:#fff;border:1px solid var(--edge);padding:12px;margin:12px 0;border-radius:5px;overflow-wrap:anywhere}.toolbar,.links{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.note,small{color:#53686b;font-size:13px}.mono,code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.canvas{background:#e8edee;border:1px solid var(--edge);margin:8px 0;overflow:auto}.canvas svg{display:block;width:100%;max-height:68vh;min-height:160px}.canvas [role=button]{cursor:pointer}.canvas [role=button]:hover>rect.hit{stroke:#078986;stroke-width:2}.hit{fill:transparent;pointer-events:all}.pick{stroke:#b54414;fill:none;pointer-events:none;stroke-width:3;vector-effect:non-scaling-stroke}.info{white-space:pre-wrap;overflow-wrap:anywhere}.record{padding:8px 0;border-bottom:1px solid #e1e8e7;overflow-wrap:anywhere}.results{max-height:52vh;overflow:auto}.lookup{margin:8px 0;max-width:680px}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}@media(max-width:780px){header{gap:8px;padding:10px}main{display:block}aside{border-right:0;border-bottom:1px solid var(--edge)}#list{max-height:18vh}article{padding:10px}.canvas svg{max-height:none}}
+</style></head><body>
+<header><h1>HMI 窗口与变量</h1><nav aria-label="查询方式"><button id="winTab">窗口</button><button id="tagTab">变量与点位</button></nav></header>
+<main><aside><input id="query" type="search" aria-label="搜索"><p id="total" class="note" aria-live="polite"></p><div id="list"></div></aside><article id="content" aria-live="polite"></article></main>
+<script>
+'use strict'
+const data=/*__PROJECT_DATA__*/null
+const $=id=>document.getElementById(id), winMap=new Map(data.windows.map(w=>[w.id,w]))
+const tagPoints=new Map(), pointsByCode=new Map()
+for(const p of data.points){
+  if(!pointsByCode.has(p.code))pointsByCode.set(p.code,[])
+  pointsByCode.get(p.code).push(p)
+  for(const i of p.tags){if(!tagPoints.has(i))tagPoints.set(i,[]);tagPoints.get(i).push(p)}
+}
+function el(tag,value,cls){const n=document.createElement(tag);if(value!=null)n.textContent=value;if(cls)n.className=cls;return n}
+function add(parent,tag,value,cls){const n=el(tag,value,cls);parent.append(n);return n}
+function button(parent,value,fn,cls){const b=add(parent,'button',value,cls);b.type='button';b.onclick=fn;return b}
+function hint(parent,text){return add(parent,'p',text,'note')}
+function svg(tag,attrs,parent){const n=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);parent.append(n);return n}
+const offset=n=>'0x'+n.toString(16).toUpperCase()
+const winName=id=>'#'+id+' '+(winMap.get(id)?.name||'系统窗口')
+const states=h=>data.labels[h]||[]
+const modeName=mode=>data.modes[mode]||mode
+let mode='window',current,selected=null,index=null,point=null,overlays=true,overflow=false,transparentTables=false,limit=80,historyStack=[],variableSearch
+const queries={window:'',variable:''}
+function searchKey(s){return String(s).toLowerCase().replace(/\s/g,'')}
+function list(){
+  const q=searchKey($('query').value), dst=$('list');dst.replaceChildren()
+  const hits=[]
+  if(mode==='window'){
+    for(const w of data.windows)if(!q||searchKey(winName(w.id)).includes(q))hits.push({label:winName(w.id),active:current===w.id,fn:()=>openWindow(w.id)})
+  }else{
+    if(!variableSearch){
+      variableSearch=data.tags.map((name,i)=>{
+        const primary=new Set(),other=new Set(),seen=new Set()
+        for(const u of data.uses[i]){
+          const target=['direct','combo','pointText','lamp'].includes(u.mode)?primary:other
+          if(u.h==null||seen.has(u.mode+'_'+u.h))continue
+          seen.add(u.mode+'_'+u.h)
+          for(const r of states(u.h))target.add(searchKey(r[1]))
+        }
+        for(const p of tagPoints.get(i)||[])primary.add(searchKey(p.code+' '+p.text))
+        return {name:searchKey(name),primary:[...primary].join('\u0001'),other:[...other].join('\u0001')}
+      })
+    }
+    data.tags.forEach((name,i)=>{const k=variableSearch[i],rank=!q?1:k.name===q?0:k.name.endsWith(q)?1:k.name.includes(q)?2:k.primary.includes(q)?3:k.other.includes(q)?5:9
+      if(rank<9)hits.push({label:name,sub:'TG #'+i,rank,active:index===i,fn:()=>openTag(i)})})
+    for(const [code,rows] of pointsByCode){
+      if(q && !rows.some(p=>searchKey(p.code+' '+p.text).includes(q)))continue
+      hits.push({label:code+'　'+rows[0].text,sub:'I/O 点表',rank:searchKey(code)===q?0:4,active:point===code,fn:()=>openPoint(code)})
+    }
+    hits.sort((a,b)=>a.rank-b.rank)
+  }
+  $('total').textContent=hits.length+' 项'+(hits.length>limit?'，当前显示 '+limit+' 项':'')
+  for(const item of hits.slice(0,limit)){const b=button(dst,item.label,item.fn,'row'+(item.active?' active':''));if(item.sub)add(b,'small',item.sub)}
+  if(hits.length>limit)button(dst,'显示更多',()=>{limit+=100;list()})
+}
+function setMode(next){queries[mode]=$('query').value;mode=next;limit=80;$('query').value=queries[mode];$('query').placeholder=mode==='window'?'窗口编号或名称':'PLC 标签、中文或 I/O 点号';$('winTab').classList.toggle('active',mode==='window');$('tagTab').classList.toggle('active',mode==='variable');list()}
+function openWindow(id,owner,ordinal,remember=false){
+  if(!winMap.has(id))return
+  if(remember&&current!==id)historyStack.push(current)
+  current=id;selected=ordinal==null?null:[owner,ordinal];setMode('window');windowView()
+}
+function openTag(i){index=i;point=null;setMode('variable');tagView()}
+function openPoint(code){point=code;index=null;setMode('variable');pointView()}
+function choose(id,n){selected=[id,n];windowView()}
+function focusControl(w,c){openWindow(w,w,c)}
+function sliceRows(parent,arr,draw,size=50){
+  let end=0;const more=el('button','显示更多')
+  function next(){more.remove();for(const row of arr.slice(end,end+size))draw(row);end+=size;if(end<arr.length)parent.append(more)}
+  more.onclick=next;next()
+}
+function details(parent,id,c){
+  const panel=add(parent,'section',null,'card');add(panel,'h3',winName(id)+' · '+c.t+' #'+c.n)
+  hint(panel,'控件偏移 '+offset(c.o)+(c.b?'　左、上、右、下 '+c.b.join('，'):'　此布局的坐标待核对'))
+  if(c.h!=null){const recs=states(c.h);if(recs.length){
+    const d=add(panel,'details');d.open=recs.length<=4
+    add(d,'summary','控件原文 · 句柄 '+c.h+' · '+recs.length+' 个非空状态')
+    sliceRows(d,recs,r=>add(d,'div','状态 '+r[0]+'　'+r[1]+'　'+offset(r[2]),'info'),12)
+  }}
+  if(c.tags?.length){add(panel,'h3','绑定变量');for(const i of c.tags){
+    const u=data.uses[i].find(u=>u.w===id&&u.c===c.n)
+    button(panel,data.tags[i]+'　'+modeName(u.mode)+'　+'+u.fields.join(', +'),()=>openTag(i),'row')
+  }}
+  if(c.nav?.length){add(panel,'h3','窗口操作');for(const n of c.nav){
+    if(n.target!=null)button(panel,n.kind+' → '+winName(n.target),()=>openWindow(n.target,null,null,true))
+    else add(panel,'div',n.kind+'（目标取决于运行时窗口栈）')
+  }}
+}
+function controlDrawing(parent,id,c){
+  const [l,t,r,b]=c.b,w=r-l,h=b-t,g=svg('g',{'data-owner':id,'data-control':c.n,role:'button','aria-label':c.t+' #'+c.n},parent)
+  const title=svg('title',{},g);title.textContent=winName(id)+' · '+c.t+' #'+c.n
+  const rect={x:l,y:t,width:w,height:h}
+  if(c.g!=null)svg('image',{...rect,href:data.images[c.g],preserveAspectRatio:'none'},g)
+  else if(c.grid){
+    if(!transparentTables)svg('rect',{...rect,fill:'#f7f9f9'},g)
+    for(const x of c.grid[0])svg('line',{x1:l+x,y1:t,x2:l+x,y2:b,stroke:'#879795','stroke-width':1},g)
+    for(const y of c.grid[1])svg('line',{x1:l,y1:t+y,x2:r,y2:t+y,stroke:'#879795','stroke-width':1},g)
+  }
+  else if(c.t!=='TX')svg('rect',{...rect,fill:['FK','TS','CB','NE'].includes(c.t)?'#eef3f3':'none',stroke:'#a7b7b7','stroke-width':1},g)
+  const rec=states(c.h).find(r=>r[0]===0),txt=rec?.[1]||(c.t==='NE'?'—':'')
+  if(txt){
+    const lines=txt.split(/\r?\n/).slice(0,18),longest=Math.max(1,...lines.map(s=>[...s].reduce((n,ch)=>n+(ch.charCodeAt(0)>255?1:.57),0)))
+    const size=Math.min(52,Math.max(3,Math.min(h*.78/lines.length,w*.96/longest,rec?.[3]>5?rec[3]:36)))
+    const text=svg('text',{x:(l+r)/2,'text-anchor':'middle',fill:'#172f33',stroke:'#fff','stroke-width':Math.min(2,size*.065),'paint-order':'stroke','pointer-events':'none','font-size':size},g)
+    lines.forEach((line,i)=>{svg('tspan',{x:(l+r)/2,y:(t+b)/2+(i-(lines.length-1)/2)*size*1.1+size*.33},text).textContent=line})
+  }
+  svg('rect',{...rect,class:'hit'},g)
+  g.onclick=()=>choose(id,c.n)
+}
+function windowView(){
+  const dst=$('content');dst.replaceChildren();const w=winMap.get(current)
+  if(!w){hint(dst,'未读到结构化窗口目录。');return}
+  add(dst,'h2',winName(w.id))
+  const controls=w.controls,located=controls.filter(c=>c.b)
+  hint(dst,(w.width?w.width+' × '+w.height+' px　':'')+'本窗口 '+controls.length+' 条记录，'+located.length+' 条有坐标。静态预览显示初始文字与已识别图形，数值框用 — 表示。')
+  const bar=add(dst,'div',null,'toolbar')
+  function toggle(label,checked,fn){const lab=add(bar,'label'),input=add(lab,'input');input.type='checkbox';input.checked=checked;input.onchange=()=>{fn(input.checked);windowView()};lab.append(document.createTextNode(label))}
+  if(w.underlays.length)toggle('显示底层窗口 '+w.underlays.map(id=>'#'+id).join('、'),overlays,v=>overlays=v)
+  toggle('展开画布外控件',overflow,v=>overflow=v)
+  if(controls.some(c=>c.grid?.[2].length))toggle('查看表格下的叠放控件',transparentTables,v=>transparentTables=v)
+  if(historyStack.length)button(bar,'返回浏览的窗口',()=>openWindow(historyStack.pop()))
+  const layers=[...(overlays?w.underlays.map(id=>winMap.get(id)).filter(Boolean):[]),w]
+  if(w.width&&w.height){
+    const area=add(dst,'div',null,'canvas')
+    let l=0,t=0,r=w.width,b=w.height
+    if(overflow)for(const layer of layers)for(const c of layer.controls)if(c.b){l=Math.min(l,c.b[0]);t=Math.min(t,c.b[1]);r=Math.max(r,c.b[2]);b=Math.max(b,c.b[3])}
+    const view=svg('svg',{viewBox:[l,t,r-l,b-t].join(' '),role:'group','aria-label':winName(w.id)+' 静态布局'},area)
+    svg('rect',{x:0,y:0,width:w.width,height:w.height,fill:'#fff',stroke:'#98aaaa'},view)
+    for(const layer of layers){
+      const items=layer.controls.filter(c=>c.b)
+      const children=new Set(items.flatMap(c=>c.grid?.[2]||[]))
+      for(const c of items){
+        if(children.has(c.n))continue
+        controlDrawing(view,layer.id,c)
+        for(const n of c.grid?.[2]||[])controlDrawing(view,layer.id,layer.controls[n])
+      }
+    }
+    if(selected){const sc=winMap.get(selected[0])?.controls[selected[1]]
+      if(sc?.b){const [x,y,right,bottom]=sc.b;svg('rect',{x,y,width:right-x,height:bottom-y,class:'pick'},view)}}
+  }else hint(dst,'此窗口缺少可核实的运行画布尺寸。')
+  const select=add(dst,'select');select.setAttribute('aria-label','选择窗口控件');select.append(new Option('按序号查看控件、原文或绑定变量',''))
+  for(const layer of layers)for(const c of layer.controls){
+    const original=states(c.h)[0]?.[1]?.replace(/\s+/g,' ').slice(0,34)||''
+    const op=new Option('#'+layer.id+' · '+c.t+' #'+c.n+'　'+original,layer.id+','+c.n)
+    op.selected=!!selected&&selected[0]===layer.id&&selected[1]===c.n;select.append(op)
+  }
+  select.onchange=()=>{if(select.value)choose(...select.value.split(',').map(Number))}
+  if(selected){const c=winMap.get(selected[0])?.controls[selected[1]];if(c)details(dst,selected[0],c)}
+  const indices=[...new Set(controls.flatMap(c=>c.tags||[]))]
+  if(indices.length){const d=add(dst,'details',null,'card');add(d,'summary','本窗口直接绑定的 PLC 变量（'+indices.length+'）');sliceRows(d,indices,i=>button(d,data.tags[i],()=>openTag(i),'row'))}
+}
+function pointRow(dst,p){
+  const row=add(dst,'div',null,'record')
+  add(row,'div',p.code+'　'+p.text,'info')
+  button(row,winName(p.w)+' · #'+p.c+' · 状态 '+p.state,()=>focusControl(p.w,p.c))
+  add(row,'small','　行首 '+offset(p.off))
+}
+function pointView(){
+  const dst=$('content');dst.replaceChildren();add(dst,'h2',point)
+  for(const p of pointsByCode.get(point)||[]){pointRow(dst,p)
+    if(!p.tags.length)hint(dst,'首组 PLC 字典未见对应标签。')
+    else{hint(dst,p.tags.length===1?'同点号唯一对应的首组标签':'同点号有多个首组标签，归属待核对');for(const i of p.tags)button(dst,data.tags[i],()=>openTag(i),'row')}
+  }
+}
+function tagView(){
+  const dst=$('content');dst.replaceChildren()
+  if(index==null){add(dst,'h2','查找变量或点位');hint(dst,'可输入完整标签、变量名末段、中文动作或 I/O 点号。');return}
+  add(dst,'h2',data.tags[index],'mono')
+  const uses=data.uses[index];hint(dst,'首组 TG #'+index+'　'+uses.length+' 处控件绑定，'+new Set(uses.map(u=>u.w)).size+' 个所属窗口（含系统配置）。')
+  if(!uses.length)hint(dst,data.counts.runtimeWindows==null?'窗口记录不可用。':'已支持的控件字段中未见此标签。')
+  const ranked={direct:0,combo:0,pointText:1,lamp:2,binding:3,shared:4,auxiliary:5,auxBinding:6,pointList:7,condition:8,event:9}
+  const rows=[...uses].sort((a,b)=>ranked[a.mode]-ranked[b.mode]||a.w-b.w||a.c-b.c)
+  const panel=add(dst,'div',null,'results')
+  sliceRows(panel,rows,u=>{
+    const c=winMap.get(u.w).controls[u.c],row=add(panel,'div',null,'record')
+    button(row,winName(u.w)+' · '+c.t+' #'+u.c,()=>focusControl(u.w,u.c))
+    add(row,'small','　'+modeName(u.mode)+'　控件 '+offset(c.o)+'　字段 +'+u.fields.join(', +'))
+    if(u.actions)add(row,'small','　'+u.actions.map(a=>'阶段 '+a.phase+' / 操作码 '+a.opcode+' / +'+a.field).join('，'))
+    if(u.table!=null)add(row,'small','　表格 #'+u.table)
+    const texts=states(u.h)
+    if(texts.length){const unique=new Map()
+      for(const [state,text,at] of texts){if(!unique.has(text))unique.set(text,[]);unique.get(text).push([state,at])}
+      for(const [text,records] of unique)add(row,'div',text+'　〔文字控件 #'+u.source+'，状态 '+records.map(a=>a[0]).join(',')+'，'+offset(records[0][1])+'〕','info')
+    }
+  })
+  const pts=tagPoints.get(index)||[]
+  if(pts.length){add(dst,'h3','工程 I/O 点表');for(const p of pts){pointRow(dst,p);if(p.tags.length>1)hint(dst,'同点号对应多个标签，归属待核对。')}}
+}
+$('query').oninput=()=>{limit=80;list()}
+$('winTab').onclick=()=>{setMode('window');windowView()}
+$('tagTab').onclick=()=>{setMode('variable');point===null?tagView():pointView()}
+const initial=data.windows.find(w=>/^(首页|主画面|主页面|主界面)$/.test(w.name))||data.windows.find(w=>w.name&&w.controls.some(c=>c.b))||data.windows[0]
+current=initial?.id;setMode('window');windowView()
+</script></body></html>

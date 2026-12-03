@@ -265,7 +265,7 @@ async function decodeEbpro(ctx, file, outDirArg, exobArg, exec) {
   const argv = [abs, target]
   if (exobArg) argv.push('--exob', resolve(base, exobArg))
   const out = await runNode(ctx, SCRIPT_EBPRO_DECODE, argv, base, exec?.signal, exec)
-  return `${out}\n产物目录: ${target}\n窗口、事件和 PLC 标签引用见 10、12、16 号表，解析依据见 08-统计.json。`
+  return `${out}\n产物目录: ${target}\n打开「窗口与变量.html」查看布局、按钮和变量中文。明细在 18–21 号表，统计在 08-统计.json。`
 }
 
 /**
@@ -340,7 +340,7 @@ export function registerHmi(ctx) {
   // ── 工具一：触摸屏工程统一入口（.hmismart 解码 / FStudio 画面·控件·地址表）──
   ctx.tools.register({
     name: 'hmi-decode',
-    description: '触摸屏/组态（HMI）工程统一入口：.hmismart（西门子 WinCC flexible SMART）→ 画面/变量/连接；.fsprj 或含 HMI\\Frame 的 FStudio 工程目录 → 画面/控件/控件地址表；.nbp（欧姆龙 NB-Designer，XML）→ 画面/控件/地址；.mcp / .mcgs（MCGS·LSTP Studio，Access 库）→ 画面/变量/报警/策略；.emtp / .exob / mt8000/project（威纶通）→ 窗口、文字、事件、控件和 PLC 标签引用；.dpa（台达 DIAScreen）→ 画面/元件/状态/地址/文字/图片/内嵌 SQLite 库。用户提供触摸屏或组态工程文件、要求读取/理解/核对其内容时调用。只读，不改动工程文件。PLC 工程请用 plc-decode。',
+    description: '触摸屏/组态（HMI）工程统一入口：.hmismart（西门子 WinCC flexible SMART）→ 画面/变量/连接；.fsprj 或含 HMI\\Frame 的 FStudio 工程目录 → 画面/控件/控件地址表；.nbp（欧姆龙 NB-Designer，XML）→ 画面/控件/地址；.mcp / .mcgs（MCGS·LSTP Studio，Access 库）→ 画面/变量/报警/策略；.emtp / .exob / mt8000/project（威纶通）→ 窗口布局、按钮跳转、变量中文反查、点表和事件；.dpa（台达 DIAScreen）→ 画面/元件/状态/地址/文字/图片/内嵌 SQLite 库。用户提供触摸屏或组态工程文件、要求读取/理解/核对其内容时调用。只读，不改动工程文件。PLC 工程请用 plc-decode。',
     parameters: {
       type: 'object',
       properties: {
@@ -385,7 +385,7 @@ export function registerHmi(ctx) {
   // ── 工具七：威纶通 EasyBuilder Pro 工程解码（读编译产物 .exob）──
   ctx.tools.register({
     name: 'ebpro-decode',
-    description: '威纶通 EasyBuilder Pro 编译工程解码。读取 .exob、mt8000/project 或 .emtp 对应的编译文件。导出窗口编号、控件、文字资源、报警事件、文字库、首组 PLC 标签和已核实的控件引用。证据不足的事件列入待核对表。',
+    description: '威纶通 EasyBuilder Pro 编译工程解码。读取 .exob、mt8000/project 或 .emtp 对应的编译文件。导出离线窗口与变量浏览器、控件坐标、跳转、首组 PLC 变量文字索引、I/O 点表和事件。证据不足的事件列入待核对表。',
     parameters: {
       type: 'object',
       properties: {

@@ -8,6 +8,9 @@ import { fileURLToPath } from 'node:url'
 import { readSections } from '../assets/ebpro-format.mjs'
 import { mt8000Project } from '../assets/ebpro-input.mjs'
 
+import { prepareLayout } from '../assets/ebpro-layout.mjs'
+import { buildVariables } from '../assets/ebpro-variables.mjs'
+
 const ascii = value => Buffer.from(value, 'latin1')
 const u16 = value => { const b = Buffer.alloc(2); b.writeUInt16LE(value); return b }
 const u32 = value => { const b = Buffer.alloc(4); b.writeUInt32LE(value); return b }
@@ -217,4 +220,148 @@ test('paired .emtp files use the matching compilation, including mixed-case exte
   const ambiguous = spawnSync(process.execPath, [cli, dir, dest], { encoding: 'utf8' })
   assert.notEqual(ambiguous.status, 0)
   assert.match(ambiguous.stderr, /多个 .exob/)
+})
+
+
+function setRect(raw, start, rect) {
+  rect.forEach((value,i) => raw.writeInt16LE(value,start + 2*i))
+  return raw
+}
+
+test('window-local signed geometry, inherited windows, bounded FK and CB action targets', () => {
+  function fk(action,target,size=79) {
+    const raw = setRect(control('FK',size,59,Buffer.of(action)),7,[-10,2,80,40])
+    raw.writeUInt16LE(target,60)
+    return raw
+  }
+  const address = Buffer.alloc(21)
+  Buffer.from([0,4,0,255]).copy(address)
+  function combo(op,payload) {
+    const actions = concat([u16(1),u32(1),u32(1),u32(1),u16(op),u16(10),u32(payload.length),payload,u32(0)])
+    return setRect(control('CB',35 + actions.length - 2,35,actions),9,[30,20,50,40])
+  }
+  const wc = control('WC',41,16,address)
+  u16(23).copy(wc,37)
+  wc[39] = 8
+  const fixed = combo(300,Buffer.of(1,0,0,23,0)), conditional = combo(102,concat([u16(1),address]))
+  const broken = Buffer.from(fixed)
+  broken.writeUInt32LE(900,broken.length - 4)
+  const first = [fk(0,23),fk(2,98),fk(8,23),fk(1,23),fk(3,23),fk(0,23,80),fixed,conditional,wc,broken]
+  const buf = fixture({records:[first,[wc,wc,conditional]]})
+  const sec = readSections(buf), wi=sec.runtime.windows.get(7)
+  buf.writeUInt16LE(23,wi.off+10)
+  buf.writeUInt16LE(65535,wi.off+12)
+  const layout=prepareLayout(buf,sec), cs=layout.groups.get(7)
+  assert.deepEqual(wi.underlays,[23])
+  assert.deepEqual(cs[0].box,[-10,2,80,40])
+  assert.equal(cs[0].navigation[0].target,23)
+  assert.ok(!cs[1].navigation && !cs[2].navigation)
+  assert.deepEqual(cs.slice(3,5).map(c => c.navigation[0].target),[undefined,undefined])
+  assert.ok(!cs[5].navigation && !cs[5].box)
+  assert.equal(cs[6].navigation[0].target,23)
+  assert.deepEqual([cs[7].navigation[0].kind,cs[7].navigation[0].conditionOff],['同址条件显示',cs[8].off])
+  assert.equal(cs[9].navigation,undefined)
+  assert.equal(layout.groups.get(23)[2].navigation,undefined)
+})
+
+test('tag index zero, secondary fields, event roles, unique lamp caption and ambiguous I/O tails', () => {
+  const rect=(n,t,b,h,refs) => ({ordinal:n,type:t,box:b,textHandle:h,textUse:h==null?undefined:'display',tagRefs:refs?.map(([index,field])=>({index,field}))})
+  const lamp=rect(0,'WL',[10,10,40,40],undefined,[[0,15]])
+  const tx=rect(1,'TX',[43,10,104,40],1)
+  const ts=rect(2,'TS',[0,60,90,90],0,[[0,15],[0,36],[1,57]])
+  const event={...rect(3,'EL',null,0,[[1,28]]),textUse:'event'}
+  const wl=rect(4,'WL',[100,60,200,90],2,[[2,15]])
+  const stray=rect(5,'TX',[20,120,90,140],3)
+  const cs=[lamp,tx,ts,event,wl,stray].map(c=>({...c,windowId:17}))
+  const labels=[['回原','回原完成'],['轴已就绪'],['X010203  到位\nY020304  备用'],['X010203 单个点号']]
+    .map((texts,handle)=>({handle,recs:texts.map((text,state)=>({text,state,at:900+state}))}))
+  const tags=['Home','Status','Selector','A.X[1,2,3]','B.X[1,2,3]'].map((name,index)=>({name,index}))
+  const layout={groups:new Map([[17,cs]]),windows:new Map([[17,{width:300,height:200}]])}
+  const sections={tags:{entries:tags},controls:cs}
+  let {uses,points}=buildVariables(sections,layout,labels)
+  assert.deepEqual(uses[0].map(u=>[u.mode,u.h,u.fields]),[['lamp',1,[15]],['direct',0,[15,36]]])
+  assert.deepEqual(uses[1].map(u=>u.mode),['auxiliary','event'])
+  assert.deepEqual(uses[2].map(u=>[u.mode,u.h]),[['pointList',undefined]])
+  assert.deepEqual(points.map(p=>[p.code,p.tags]),[['X010203',[3,4]],['Y020304',[]]])
+  assert.equal(points[1].off,900+Buffer.byteLength('X010203  到位\n'))
+  cs.push({...cs[0],ordinal:6,tagRefs:undefined})
+  cs[2].tagRefs[1].index=2
+  uses=buildVariables(sections,layout,labels).uses
+  assert.deepEqual(uses[0].map(u=>u.mode),['binding','shared'])
+  assert.equal(uses[2].find(u=>u.c===2).mode,'shared')
+})
+
+test('viewer escapes source text, TSV widths are stable and stale derived evidence is replaced', t => {
+  const root=fs.mkdtempSync(path.join(tmpdir(),'ebpro-view-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const input=path.join(root,'case.exob'), out=path.join(root,'out')
+  const literal='</script><b>原文</b>'
+  const script=fileURLToPath(new URL('../assets/ebpro-decode.mjs',import.meta.url))
+  function run(records,resources) {
+    fs.writeFileSync(input,fixture({records,resources,count:0}))
+    const r=spawnSync(process.execPath,[script,input,out],{encoding:'utf8'})
+    assert.equal(r.status,0,r.stderr)
+  }
+  const tx=setRect(control('TX',15,15,u16(0)),7,[0,0,70,30])
+  const fk=setRect(control('FK',79,59,Buffer.of(0,23,0)),7,[0,0,60,40])
+  run([[tx,fk],[]],[handle([literal])])
+  const read=f=>fs.readFileSync(path.join(out,f),'utf8')
+  assert.ok(!read('窗口与变量.html').includes(literal))
+  assert.ok(read('窗口与变量.html').includes('\\u003c/script>'))
+  assert.ok(read('20-窗口跳转.tsv').includes('切换窗口'))
+  run([[],[]],[])
+  assert.equal(read('20-窗口跳转.tsv').trimEnd().split('\n').length,1)
+  assert.ok(!read('窗口与变量.html').includes('\\u003c/script>'))
+  for (const f of ['18-窗口布局.tsv','19-变量文字索引.tsv','20-窗口跳转.tsv','21-点表.tsv']){
+    const [header,...rows]=read(f).split('\n').slice(0,-1)
+    for(const row of rows) assert.equal(row.split('\t').length,header.split('\t').length,f)
+  }
+})
+
+test('table references use type-local indices and cell geometry; unknown and duplicate assignments stay empty', () => {
+  const tx = (rect) => setRect(control('TX',15,15,u16(0)),7,rect)
+  function table(idx,cut=50) {
+    const cell = concat([u16(1),u16(0),u16(1),u16(1),Buffer.alloc(8),u16(21),u32(idx)])
+    const body = concat([u32(0),u32(1),u16(cut),u32(1),cell])
+    return setRect(control('TB',65+body.length-2,65,body),9,[10,10,110,70])
+  }
+  const a = tx([15,20,30,35]), b = tx([70,20,100,35])
+  function grid(records) {
+    const buf=fixture({records:[records,[]],count:0}),s=readSections(buf)
+    return prepareLayout(buf,s).groups.get(7).map(c=>c.grid)
+  }
+  assert.equal(grid([a,table(1),b])[1].cells[0].control,2)
+  assert.equal(grid([a,table(0),b])[1].cells[0].control,undefined)
+  assert.equal(grid([a,table(1,120),b])[1],undefined)
+  const duplicate=grid([a,table(1),b,table(1)])
+  assert.ok([duplicate[1],duplicate[3]].every(g => g.cells[0].control === undefined))
+})
+
+test('composite button action references must fit a complete typed phase table and match TG; preserve repeated phases', () => {
+  const payload = concat([u16(1),Buffer.of(9),u16(6),u32(0),u32(42),Buffer.alloc(10)])
+  const stage = op => concat([u32(1),u32(1),u32(1),u16(op),u16(10),u32(23),payload])
+  const acts = concat([u16(2),stage(101),stage(100),u32(0)])
+  const cb=control('CB',35+acts.length-2,35,acts)
+  const broken=Buffer.from(cb),unknown=Buffer.from(cb)
+  broken.writeUInt32LE(3,broken.length-4)
+  unknown.writeUInt16LE(11,51)
+  const typed=control('MV',115,15,payload.subarray(2))
+  const wrong=control('MV',116,15,payload.subarray(2))
+  const s=readSections(fixture({records:[[cb,broken,unknown,typed,wrong],[]],count:0}))
+  const [ok,bad,version,mv,other]=s.controls
+  assert.deepEqual(ok.tagRefs.map(r=>[r.index,r.phase,r.opcode]),[[0,0,101],[0,1,100]])
+  assert.ok(!bad.tagRefs && !version.tagRefs && !other.tagRefs)
+  assert.equal(mv.tagRefs[0].index,0)
+})
+
+test('graphics require a unique full counted pool; unsafe or unrecognized frames have no embedded image', () => {
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aH1kAAAAASUVORK5CYII=','base64')
+  const pool = (type,bytes) => concat([ascii('GL'),u16(1),ascii('BE'),u16(1),ascii(type),u32(0),u32(bytes.length),bytes,ascii('sl')])
+  const gp=setRect(control('GP',27,17,u16(0)),7,[0,0,16,16])
+  const base=fixture({records:[[gp],[]],count:0})
+  const read=prefix=>{const buf=concat([prefix,base]);return prepareLayout(buf,readSections(buf))}
+  assert.match(read(pool('PN',png)).images[0],/^data:image\/png;base64,/)
+  assert.equal(read(pool('VG',ascii('<svg/>'))).images[0],undefined)
+  assert.equal(read(concat([pool('PN',png),pool('PN',png)])).graphicCount,null)
+  assert.equal(read(pool('PN',png).subarray(0,-3)).graphicCount,null)
 })

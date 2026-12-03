@@ -69,7 +69,7 @@ dsh plugin --profile web add github:taoziliyouchong/dsh-plc-decode
 | `codesys-diff-project` | CoDeSys 新旧工程对比：POU 清单、真实逻辑变化区段、空白差异、字符串表、对象表 |
 | `hmi-decode` | 触摸屏统一入口：按文件识别 `.hmismart` / `.fsprj` / `.nbp` / `.mcp` / `.emtp` / `.exob` / `mt8000/project` / `.dpa` 并解码（`.hmismart` 走数据库直读） |
 | `hmi-diff-project` | 新旧 `.hmismart` 对比：起始画面、画面表、画面名、配套文件 |
-| `ebpro-decode` | 威纶通 EasyBuilder Pro：从编译产物 `.exob` / `mt8000/project` 解画面 / 文字对象 / 报警事件 / 文字库 |
+| `ebpro-decode` | 威纶通 EasyBuilder Pro：从编译产物 `.exob` / `mt8000/project` 解画面、控件布局和跳转、PLC 变量中文和 I/O 点表，生成离线窗口浏览器 |
 | `ladder-auto` | 自动出梯形图：直接读 `.smart` 工程，按块（可单网络）生成盒式文字梯形图（`block`、`net`） |
 | `ladder-dvp` | 台达 `.dvp` 工程 → 文字梯形图，可只出某几行 |
 | `ladder-from-stl` | 语句表（STL）→ 文字梯形图 + 每个网络的机械讲解 |
