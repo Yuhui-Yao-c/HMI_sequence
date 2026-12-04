@@ -1,15 +1,17 @@
 import { readFileSync } from 'node:fs'
+import { projectFonts } from './ebpro-fonts.mjs'
 import { prepareLayout } from './ebpro-layout.mjs'
 import { buildVariables, evidenceNames } from './ebpro-variables.mjs'
 
 const hex = value => value == null ? '' : '0x' + value.toString(16).toUpperCase()
 const chinese = /[\u3400-\u9fff]/
-export function inspectionFiles(buf, sections, objects, name, encodeTsv) {
+export function inspectionFiles(buf, sections, objects, name, encodeTsv, inputFile) {
   function tsv(header, rows) {
     for (const row of rows) row.length = header.length
     return encodeTsv(header, rows)
   }
   const layout = prepareLayout(buf,sections)
+  const fonts = projectFonts(inputFile)
   const { tags, uses, labels, points } = buildVariables(sections,layout,objects)
   const names = sections.names || new Map(), { groups, windows } = layout
   const named = id => names.get(id)?.name || ''
@@ -21,6 +23,9 @@ export function inspectionFiles(buf, sections, objects, name, encodeTsv) {
     positionedControls:sections.runtime ? all.filter(c => c.box).length : null,
     tableCells:sections.runtime ? all.reduce((n,c) => n+(c.grid?.cells.filter(cell => cell.control !== undefined).length || 0),0) : null,
     graphicResources:layout.graphicCount, embeddedGraphics:Object.keys(layout.images).length,
+    graphicFrames:layout.graphicStates, embeddedFrames:layout.decodedStates, projectFonts:fonts.length,
+    conditionalWindowRecords:sections.runtime ? all.filter(c => c.conditionWindow).length : null,
+    conditionalTextRecords:sections.runtime ? all.filter(c => c.displayCondition).length : null,
     tags:sections.tags?.entries.length ?? null, referencedTags:null, namedWindowTags:null, eventOnlyTags:null,
     directChineseTags:null, comboChineseTags:null, additionalChineseTags:null, adjacentChineseTags:null, fixedLinks:null, conditionalLinks:null,
     pointEntries:null, distinctPointCodes:null, uniquelyMatchedPointTags:null,
@@ -76,20 +81,27 @@ export function inspectionFiles(buf, sections, objects, name, encodeTsv) {
   const usedHandles = new Set(all.filter(c => c.textHandle !== undefined).map(c => c.textHandle))
   const model = {
     name, counts, modes:evidenceNames, tags:tags.map(t => t.name), uses, points,
+    events:sections.events?.map(e => [e.handle,e.controlOff,e.windowId]) ?? null,
     labels:Object.fromEntries([...labels].filter(([h]) => usedHandles.has(h)).map(([h,recs]) =>
-      [h,recs.map(r => [r.state,r.text,r.at,r.h])])),
+      [h,recs.map(r => [r.state,r.text,r.at,r.h,...(sections.handles ? [
+        r.x,r.y,r.w,buf[r.at-8],buf[r.at-9],buf.toString('hex',r.at-13,r.at-10)] : [])])])),
     windows:directory.map(id => {
       const w = windows.get(id)
-      return { id, name:named(id), width:w?.width, height:w?.height, underlays:w?.underlays || [],
-        controls:(groups.get(id) || []).map(c => ({ n:c.ordinal,t:c.type,o:c.off,b:c.box,g:c.graphic,
+      return { id, name:named(id), width:w?.width, height:w?.height, background:w?.background, underlays:w?.underlays || [],
+        controls:(groups.get(id) || []).map(c => ({ n:c.ordinal,t:c.type,o:c.off,b:c.box,g:c.graphic,draw:c.drawing,
           h:c.textUse === 'display' ? c.textHandle : undefined,
           tags:c.tagRefs ? [...new Set(c.tagRefs.map(r => r.index))] : undefined,
-          grid:c.grid && [c.grid.xs,c.grid.ys,c.grid.cells.filter(cell => cell.control !== undefined).map(cell => cell.control)], nav:c.navigation })) }
-    }), images:layout.images,
+          grid:c.grid && [c.grid.xs,c.grid.ys,c.grid.cells.filter(cell => cell.control !== undefined).map(cell => cell.control)], nav:c.navigation,cond:c.conditionWindow,gate:c.displayCondition?.field })) }
+    }), images:layout.images, frameImages:layout.frameImages,
   }
   const template = readFileSync(new URL('./ebpro-viewer.html',import.meta.url),'utf8')
   const demo = readFileSync(new URL('./ebpro-demo.js',import.meta.url),'utf8')
-  files.set('窗口与变量.html',template.replace('/*__DEMO_SCRIPT__*/',() => demo)
-    .replace('/*__PROJECT_DATA__*/null',() => JSON.stringify(model).replace(/</g,'\\u003c')))
+  const project = readFileSync(new URL('./ebpro-project.js',import.meta.url),'utf8')
+  const html = template.replace('/*__DEMO_SCRIPT__*/',() => demo+'\n'+project)
+    .replace('/*__FONT_STYLES__*/',() => fonts.map(f => f.css).join('\n'))
+    .replace('/*__PROJECT_DATA__*/null',() => JSON.stringify(model).replace(/</g,'\\u003c'))
+  files.set('窗口与变量.html',html)
+  files.set('HMI全工程.html',html.replace('data-full-project="0"','data-full-project="1"')
+    .replace('<title>HMI 窗口与变量</title>','<title>HMI 整机复原</title>'))
   return { files, counts }
 }

@@ -265,7 +265,7 @@ async function decodeEbpro(ctx, file, outDirArg, exobArg, exec) {
   const argv = [abs, target]
   if (exobArg) argv.push('--exob', resolve(base, exobArg))
   const out = await runNode(ctx, SCRIPT_EBPRO_DECODE, argv, base, exec?.signal, exec)
-  return `${out}\n产物目录: ${target}\n打开「窗口与变量.html」查看布局、按钮和变量中文，选择「操作演示」可点击原按钮切页。明细在 18–21 号表，统计在 08-统计.json。`
+  return `${out}\n产物目录: ${target}\n打开「HMI全工程.html」操作整机离线画面。「窗口与变量.html」可按布局、控件或变量追溯原文。明细在 18–21 号表，统计在 08-统计.json。`
 }
 
 /**

@@ -269,7 +269,7 @@ function main() {
     resources: sections.handles ? 'HANDLE' : 'legacy-scan', events: sections.eventSource,
     screenText: runtime && sections.handles ? 'control-handle' : screens[0]?.source === 'title-heuristic' ? 'title-heuristic' : 'unavailable',
     declaredEvents: sections.declared, tagGroup: sections.tags ? 1 : null, warnings }
-  const inspection = inspectionFiles(buf, sections, objects, name, tsv)
+  const inspection = inspectionFiles(buf, sections, objects, name, tsv, exob)
   const stat = { source: { exob: { path: exob, size: buf.length, mtime: fmtTime(fs.statSync(exob).mtime),
     sha256: createHash('sha256').update(buf).digest('hex') }, emtp: emtpMeta(emtp) },
     languages: lang, counts, evidence, inspection: inspection.counts, screens, runtimeWindows: [...(runtime?.windows.values() || [])],
@@ -324,6 +324,7 @@ function main() {
     '- [窗口与变量](窗口与变量.html) 可按窗口选控件，也可从变量或中文定位原窗口。有坐标的控件 ' + known(inspection.counts.positionedControls) + ' 个，具名窗口绑定的不同首组标签 ' + known(inspection.counts.namedWindowTags) + ' 个。',
     '- 固定切页及弹窗动作 ' + known(inspection.counts.fixedLinks) + ' 条，同址条件显示 ' + known(inspection.counts.conditionalLinks) + ' 条。结构明细见 18–21 号表。',
     '- [窗口操作演示](窗口与变量.html#demo) 可在原按钮位置切页、打开和关闭弹窗。设备按钮可查看工程绑定。',
+    '- [HMI 整机复原](HMI全工程.html) 可从开机画面或工程目录访问全部窗口、查看窗口关系和报警定义，并按控件预览工程状态与示例数值。',
     '- 事件依据 ' + evidence.events + '，窗口依据 ' + evidence.windows + '。独立文字资源共 ' + objects.length + ' 个。',
   ]
   if (emtp && fs.statSync(emtp).mtimeMs > fs.statSync(exob).mtimeMs + 60000) report.push('- 工程文件比编译产物新，请核对编译版本。')

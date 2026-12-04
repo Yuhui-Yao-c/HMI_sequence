@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>HMI 窗口与变量</title>
 <style>
 :root{font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#20343b;background:#f3f6f6;--edge:#cdd8d9;--accent:#086459}*{box-sizing:border-box}body{margin:0}header{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 24px;background:#183c3b;color:white}h1{font-size:21px;margin:0}h2{font-size:20px;margin:0 0 8px}h3{font-size:15px;margin:15px 0 6px;color:#305458}header nav{display:flex;gap:6px}button,input,select{font:inherit}button{cursor:pointer;color:var(--accent);background:#fff;border:1px solid var(--edge);border-radius:4px;padding:4px 10px;text-align:left}button:hover,button.active{border-color:var(--accent);background:#e2f2ed}header button{background:transparent;color:#edf6f5;border-color:#82a09c}header button.active{background:#edf6f5;color:#164d43}input[type=search],select{width:100%;border:1px solid #afc0bf;background:white;border-radius:4px;padding:7px;color:inherit}main{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);min-height:calc(100vh - 67px)}aside{border-right:1px solid var(--edge);background:#f9fbfa;padding:16px 12px;min-width:0}#list{max-height:72vh;overflow:auto}.row{display:block;width:100%;border:0;border-bottom:1px solid #e1e8e7;border-radius:0;background:transparent;padding:7px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;color:#50676a}article{padding:17px 20px;min-width:0}.card{background:#fff;border:1px solid var(--edge);padding:12px;margin:12px 0;border-radius:5px;overflow-wrap:anywhere}.toolbar,.links{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.note,small{color:#53686b;font-size:13px}.mono,code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.canvas{background:#e8edee;border:1px solid var(--edge);margin:8px 0;overflow:auto}.canvas svg{display:block;width:100%;max-height:68vh;min-height:160px}.canvas [role=button]{cursor:pointer}.canvas [role=button]:hover>rect.hit{stroke:#078986;stroke-width:2}.hit{fill:transparent;pointer-events:all}.pick{stroke:#b54414;fill:none;pointer-events:none;stroke-width:3;vector-effect:non-scaling-stroke}.info{white-space:pre-wrap;overflow-wrap:anywhere}.record{padding:8px 0;border-bottom:1px solid #e1e8e7;overflow-wrap:anywhere}.results{max-height:52vh;overflow:auto}.lookup{margin:8px 0;max-width:680px}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}@media(max-width:780px){header{gap:8px;padding:10px}main{display:block}aside{border-right:0;border-bottom:1px solid var(--edge)}#list{max-height:18vh}article{padding:10px}.canvas svg{max-height:none}}
@@ -21,20 +21,51 @@
 #demoDialog::backdrop{background:#102a3370}#demoDialog h3{margin:0 0 8px}#demoChoices{display:grid;gap:6px;margin:10px 0}
 #demoPanel .note{margin:7px 0}#demoTitle:focus{outline:none}
 @media(max-width:780px){#demoPanel{padding:10px}.demo-tools,.demo-heading,.demo-examples{gap:6px 8px}#demoBoard:not(.zoom)>svg{width:100%}}
-</style></head><body data-demo-start="" data-demo-examples="">
+/*__FONT_STYLES__*/
+body[data-full-project="1"] header{background:#163c40;border-bottom:3px solid #54afa2}
+body[data-full-project="1"] #demoPanel{max-width:1760px}
+body[data-full-project="1"] .demo-select-start{display:none}
+.project-dialog{width:min(820px,95vw);max-height:85vh;padding:18px 22px;color:#20343b;border:1px solid #98b1af;border-radius:6px;background:#fafcfb}
+.project-dialog::backdrop{background:#102a337a}.project-dialog h2{margin:0}.project-dialog h3{margin:12px 0 4px}
+.project-head{display:flex;justify-content:space-between;align-items:center;gap:14px}
+.project-filter{display:grid;grid-template-columns:2fr 1fr;gap:8px;margin-top:10px}
+.project-results{max-height:55vh;overflow:auto;border-top:1px solid var(--edge);margin:6px 0}
+.project-entry{display:flex;align-items:baseline;justify-content:space-between;gap:12px;width:100%;padding:8px 6px;background:white;border:0;border-radius:0;border-bottom:1px solid #dce6e3}
+.project-entry small{text-align:right;flex-shrink:0}.project-entry:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+#projectNotice{font-size:14px;color:#715017}#projectNotice:empty{display:none}
+#sampleValue{width:100%;padding:6px}.project-dialog .toolbar{margin:9px 0 2px}
+#demoPanel:fullscreen{overflow:auto;max-width:none;width:100%;background:#f3f6f6}
+@media(max-width:600px){.project-dialog{padding:12px}.project-entry{flex-wrap:wrap;gap:2px 8px}.project-entry small{flex-shrink:1}.project-filter{grid-template-columns:1fr}}
+</style></head><body data-full-project="0" data-demo-start="" data-demo-examples="">
 <header><h1>HMI 窗口与变量</h1><nav aria-label="查看方式"><button id="winTab">窗口</button><button id="tagTab">变量与点位</button><button id="demoTab">操作演示</button></nav></header>
 <main id="inspectPanel"><aside><input id="query" type="search" aria-label="搜索"><p id="total" class="note" aria-live="polite"></p><div id="list"></div></aside><article id="content" aria-live="polite"></article></main>
 <section id="demoPanel" aria-label="窗口操作演示" hidden>
   <div class="demo-examples" id="demoExamples" hidden><span>示例起点</span></div>
   <div class="demo-tools">
-    <label>起点 <select id="demoStart"></select></label>
+    <button id="projectOpen">工程目录</button><button id="projectLinks">窗口关系</button>
+    <button id="eventOpen">报警定义</button>
+    <label class="demo-select-start">起点 <select id="demoStart"></select></label>
     <button id="demoBack">返回上一步</button><button id="demoClose" hidden>关闭弹窗</button>
     <label><input id="demoMarks" type="checkbox">标出可点区域</label><label><input id="demoZoom" type="checkbox">放大画面</label>
+    <label><input id="sampleMode" type="checkbox">预览控件值</label><button id="sampleReset" hidden>清除示例值</button><button id="projectFull">全屏</button>
   </div>
   <div class="demo-heading"><h2 id="demoTitle" tabindex="-1"></h2><p role="status" id="demoStatus"></p></div>
   <dialog id="demoDialog" aria-labelledby="demoReason"><h3 id="demoReason"></h3><div id="demoChoices"></div><button id="demoCancel">取消</button></dialog>
+  <dialog id="projectDialog" class="project-dialog" aria-labelledby="projectTitle">
+    <div class="project-head"><h2 id="projectTitle"></h2><button id="projectDismiss">关闭</button></div>
+    <div id="projectFilters" class="project-filter"><input id="projectSearch" type="search" aria-label="搜索窗口" placeholder="输入工位、窗口名或编号"><select id="projectFilter" aria-label="过滤窗口"><option value="named">具名窗口</option><option value="base">含底层窗口</option><option value="condition">被条件引用</option><option value="noLocal">本页无可定位控件</option><option value="system">无名称的运行记录</option></select></div>
+    <input id="eventSearch" type="search" aria-label="搜索报警定义" placeholder="输入报警编号、工位或报警原文" hidden>
+    <p id="projectSummary" class="note" role="status"></p><div id="projectRows" class="project-results"></div>
+  </dialog>
+  <dialog id="sampleDialog" class="project-dialog" aria-labelledby="sampleTitle"><div class="project-head"><h2 id="sampleTitle"></h2><button id="sampleCancel">关闭</button></div>
+    <p id="sampleBinding" class="mono"></p><label id="sampleStateLabel">工程状态<select id="sampleState"></select></label>
+    <label id="sampleValueLabel">本地示例数值<input id="sampleValue" type="number" step="any"></label>
+    <div class="toolbar"><button id="sampleApply">应用到此控件</button><button id="sampleClear">恢复初始显示</button></div>
+    <p class="note">示例值只用于这个控件的离线显示。</p>
+  </dialog>
+  <p id="projectNotice"></p>
   <div id="demoBoard"></div>
-  <p class="note">点击画面中的原按钮可切页或打开弹窗。条件菜单可在本地预览，设备按钮可查看已解析的绑定，数值框用 — 占位。</p>
+  <p class="note">点击原按钮可切页或打开弹窗。数值框用 — 占位，可在「预览控件值」中试填。现场权限、实时报警和设备反馈需要运行数据，未解析的控件外观以轮廓显示。</p>
 </section>
 <script>
 'use strict'
@@ -128,27 +159,40 @@ function details(parent,id,c){
   }}
 }
 function controlDrawing(parent,id,c,inspect){
-  const [l,t,r,b]=c.b,w=r-l,h=b-t,g=svg('g',inspect?{'data-owner':id,'data-control':c.n,role:'button','aria-label':c.t+' #'+c.n}:{},parent)
+  if(!inspect && c.gate!=null && !samples.get(id+'/'+c.n)?.visible)return
+  if(!inspect && ['WC','WP'].includes(c.t))return
+  const [l,t,r,b]=c.b,w=r-l,h=b-t,g=svg('g',inspect?{'data-owner':id,'data-control':c.n,role:'button','aria-label':c.t+' #'+c.n}:{'data-visual':id+'/'+c.n},parent)
   if(inspect)svg('title',{},g).textContent=winName(id)+' · '+c.t+' #'+c.n
   const rect={x:l,y:t,width:w,height:h}
-  if(c.g!=null)svg('image',{...rect,href:data.images[c.g],preserveAspectRatio:'none'},g)
+  const sample=inspect?null:samples.get(id+'/'+c.n), state=sample?.state??0
+  const pic=c.g==null?null:((state>0&&data.frameImages[c.g]?.length)?data.frameImages[c.g][state-1]:data.images[c.g])
+  if(pic)svg('image',{...rect,href:pic,preserveAspectRatio:'none'},g)
+  else if(c.draw?.line){
+    const [x1,y1,x2,y2]=c.draw.line
+    svg('line',{x1,y1,x2,y2,stroke:'#'+c.draw.stroke,'stroke-width':c.draw.width},g)
+  }else if(c.draw){
+    svg('rect',{...rect,fill:'#'+c.draw.fill,'fill-opacity':1-c.draw.transparency/255,stroke:'#'+c.draw.stroke,'stroke-width':c.draw.width},g)
+  }
   else if(c.grid){
     if(!inspect||!transparentTables)svg('rect',{...rect,fill:'#f7f9f9'},g)
     for(const x of c.grid[0])svg('line',{x1:l+x,y1:t,x2:l+x,y2:b,stroke:'#879795','stroke-width':1},g)
     for(const y of c.grid[1])svg('line',{x1:l,y1:t+y,x2:r,y2:t+y,stroke:'#879795','stroke-width':1},g)
   }
-  else if(c.t!=='TX')svg('rect',{...rect,fill:['FK','TS','CB','NE'].includes(c.t)?'#eef3f3':'none',stroke:'#a7b7b7','stroke-width':1},g)
-  const rec=states(c.h).find(r=>r[0]===0),txt=rec?.[1]||(c.t==='NE'?'—':'')
+  else if(!['TX','WC','WP'].includes(c.t))svg('rect',{...rect,fill:['FK','TS','CB','NE'].includes(c.t)?'#eef3f3':'none',stroke:'#a7b7b7','stroke-width':1},g)
+  const rec=states(c.h).find(r=>r[0]===state),txt=sample?.value??rec?.[1]??(c.t==='NE'?'—':'')
   if(txt){
     const lines=txt.split(/\r?\n/).slice(0,18),longest=Math.max(1,...lines.map(s=>[...s].reduce((n,ch)=>n+(ch.charCodeAt(0)>255?1:.57),0)))
-    const size=Math.min(52,Math.max(3,Math.min(h*.78/lines.length,w*.96/longest,rec?.[3]>5?rec[3]:36)))
-    const text=svg('text',{x:(l+r)/2,'text-anchor':'middle',fill:'#172f33',stroke:'#fff','stroke-width':Math.min(2,size*.065),'paint-order':'stroke','pointer-events':'none','font-size':size},g)
-    lines.forEach((line,i)=>{svg('tspan',{x:(l+r)/2,y:(t+b)/2+(i-(lines.length-1)/2)*size*1.1+size*.33},text).textContent=line})
+    const authored=rec?.length>=10&&rec[7]>0, size=Math.max(3,Math.min(h*.94/lines.length,w/longest,authored?rec[7]*4/3:(rec?.[3]||36)))
+    const validBox=authored&&rec[4]<=rec[6]&&rec[6]<=w+1&&rec[5]<h
+    const x=validBox?l+(rec[4]+rec[6])/2:(l+r)/2
+    const firstY=validBox?t+rec[5]+size*.87:(t+b)/2-(lines.length-1)*size*.55+size*.33
+    const text=svg('text',{x,'text-anchor':'middle',fill:authored?'#'+rec[9]:'#26383d','pointer-events':'none','font-family':authored?'HMI-F'+rec[8]+',HMI-F3,system-ui,sans-serif':'system-ui,sans-serif','font-size':size},g)
+    lines.forEach((line,i)=>{svg('tspan',{x,y:firstY+i*size*1.1},text).textContent=line})
   }
   if(inspect){svg('rect',{...rect,class:'hit'},g);g.onclick=()=>choose(id,c.n)}
 }
 function drawWindow(view,w,layers,inspect){
-  svg('rect',{x:0,y:0,width:w.width,height:w.height,fill:'#fff',stroke:'#98aaaa'},view)
+  svg('rect',{x:0,y:0,width:w.width,height:w.height,fill:w.background?'#'+w.background:'#fff',stroke:'#98aaaa'},view)
   for(const layer of layers){
     const items=layer.controls.filter(c=>c.b)
     const children=new Set(items.flatMap(c=>c.grid?.[2]||[]))
@@ -171,7 +215,7 @@ function windowView(){
   toggle('展开画布外控件',overflow,v=>overflow=v)
   if(controls.some(c=>c.grid?.[2].length))toggle('查看表格下的叠放控件',transparentTables,v=>transparentTables=v)
   if(historyStack.length)button(bar,'返回浏览的窗口',()=>openWindow(historyStack.pop()))
-  const layers=[...(overlays?w.underlays.map(id=>winMap.get(id)).filter(Boolean):[]),w]
+  const layers=overlays?windowLayers(w):[w]
   if(w.width&&w.height){
     const area=add(dst,'div',null,'canvas')
     let l=0,t=0,r=w.width,b=w.height
@@ -211,7 +255,7 @@ function tagView(){
   add(dst,'h2',data.tags[index],'mono')
   const uses=data.uses[index];hint(dst,'首组 TG #'+index+'　'+uses.length+' 处控件绑定，'+new Set(uses.map(u=>u.w)).size+' 个所属窗口（含系统配置）。')
   if(!uses.length)hint(dst,data.counts.runtimeWindows==null?'窗口记录不可用。':'已支持的控件字段中未见此标签。')
-  const ranked={direct:0,combo:0,pointText:1,lamp:2,binding:3,shared:4,auxiliary:5,auxBinding:6,pointList:7,condition:8,event:9}
+  const ranked={direct:0,combo:0,pointText:1,lamp:2,binding:3,shared:4,auxiliary:5,auxBinding:6,pointList:7,condition:8,displayCondition:8,event:9}
   const rows=[...uses].sort((a,b)=>ranked[a.mode]-ranked[b.mode]||a.w-b.w||a.c-b.c)
   const panel=add(dst,'div',null,'results')
   sliceRows(panel,rows,u=>{
@@ -241,8 +285,16 @@ current=initial?.id
 $('demoTab').disabled=!data.windows.some(canPlay)
 function openReport(){
   const requestedDemo=/^#demo(?:\/(\d+))?$/.exec(location.hash)
-  if((requestedDemo||document.body.dataset.demoStart)&&!$('demoTab').disabled){
-    showDemo(Number(requestedDemo?.[1]||document.body.dataset.demoStart||current))
+  const full=document.body.dataset.fullProject==='1'
+  if(full){
+    document.querySelector('header h1').textContent='HMI 整机复原'
+    $('demoTab').textContent='操作画面'
+    $('winTab').textContent='窗口检查'
+    $('projectOpen').textContent='工程目录 · '+namedWindows.length
+  }
+  const opening=full?namedWindows.find(w=>/^(开机窗口|启动画面|主画面|首页)$/.test(w.name)&&canPlay(w))?.id:undefined
+  if((full||requestedDemo||document.body.dataset.demoStart)&&!$('demoTab').disabled){
+    showDemo(Number(requestedDemo?.[1]||document.body.dataset.demoStart||opening||current))
   }else{setMode('window');windowView()}
 }
 window.addEventListener('hashchange',openReport)

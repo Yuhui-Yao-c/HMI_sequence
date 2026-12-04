@@ -295,6 +295,8 @@ def audit_current(data, stats, windows, labels, tags, events):
                 supported = extra_fields[typ][1]
             if with_layout and typ == "CB":
                 supported, actions = combo_fields(pos, size)
+            if "conditionalTextRecords" in stats.get("inspection", {}) and typ == "TX" and size == 41 and u32(pos+17) == 2 and data[pos+21] in (3,11):
+                supported = [22]
             for field in supported:
                 a = pos + field
                 if a + 11 > end or data[a] != device or u16(a + 1) != 6:
@@ -431,10 +433,23 @@ def audit_inspection(data, stats, folder):
     """Replay geometry, navigation, original tag captions and I/O line offsets."""
     controls = {(c["windowId"], c["ordinal"]): c for c in stats["controls"]}
     placed = [c for c in controls.values() if "box" in c]
+    fields = dict.fromkeys(("TB","CB","OV","BK","YS","DC","MT","QR","CE"), 9)
+    fields.update(WC=8, WP=8, ap=11)
     for c in placed:
-        field = 9 if c["type"] in ("TB", "CB", "OV") else 7
-        require(tuple(c["box"]) == struct.unpack_from("<4h", data, c["off"] + field), "Geometry differs from binary")
+        raw = struct.unpack_from("<4h", data, c["off"] + fields.get(c["type"],7))
+        if "line" in c.get("drawing", {}):
+            require(tuple(c["drawing"]["line"]) == raw, "Line endpoints differ")
+            x,y,r,b = raw
+            raw = (min(x,r),min(y,b),max(x,r)+(x==r),max(y,b)+(y==b))
+        require(tuple(c["box"]) == raw, "Geometry differs from binary")
     counts = stats["inspection"]
+    if "conditionalWindowRecords" in counts:
+        records = [c for c in controls.values() if c.get("conditionWindow")]
+        require(len(records) == counts["conditionalWindowRecords"], "Condition window count differs")
+        for c in records:
+            a = c["conditionWindow"]
+            require(a["off"] == c["off"]+37 and a["target"] == struct.unpack_from("<H",data,a["off"])[0]
+                    and tuple(a["anchor"]) == struct.unpack_from("<2h",data,c["off"]+8), "Window condition differs from binary")
     require(len(placed) == counts["positionedControls"] and len({c["windowId"] for c in placed}) == counts["layoutWindows"],
             "Geometry counts differ")
 
@@ -528,6 +543,8 @@ def main():
         summary["export_rows"] = check_exports(args.dsh_output, stats, handles)
         if "inspection" in stats:
             raw_files += ("18-窗口布局.tsv", "19-变量文字索引.tsv", "20-窗口跳转.tsv", "21-点表.tsv", "窗口与变量.html")
+            if "graphicFrames" in stats["inspection"]:
+                raw_files += ("HMI全工程.html",)
             summary["window_variable_inspection"] = audit_inspection(data, stats, args.dsh_output)
         if stats["evidence"].get("screenText") == "control-handle":
             summary["unassigned_display_text"] = [

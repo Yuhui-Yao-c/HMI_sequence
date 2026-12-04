@@ -9,6 +9,7 @@ import { readSections } from '../assets/ebpro-format.mjs'
 import { mt8000Project } from '../assets/ebpro-input.mjs'
 
 import { prepareLayout } from '../assets/ebpro-layout.mjs'
+import { readGraphics } from '../assets/ebpro-graphics.mjs'
 import { buildVariables } from '../assets/ebpro-variables.mjs'
 
 const ascii = value => Buffer.from(value, 'latin1')
@@ -365,4 +366,31 @@ test('graphics require a unique full counted pool; unsafe or unrecognized frames
   assert.equal(read(pool('VG',ascii('<svg/>'))).images[0],undefined)
   assert.equal(read(concat([pool('PN',png),pool('PN',png)])).graphicCount,null)
   assert.equal(read(pool('PN',png).subarray(0,-3)).graphicCount,null)
+})
+
+test('retain all authored image states, including passive SVG and GIF', () => {
+  const svg=ascii('<?xml-stylesheet href="original.css"?><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0L8 8"/></svg>')
+  const gif=Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==','base64')
+  const entry=(t,b)=>concat([ascii(t),u32(0),u32(b.length),b])
+  const pool=concat([ascii('GL'),u16(1),ascii('BE'),u16(3),entry('VG',svg),entry('GF',gif),entry('VG',ascii('<svg/>')),ascii('sl')])
+  const [states]=readGraphics(pool)
+  assert.equal(states.length,3)
+  const normalized=Buffer.from(states[0].split(',')[1],'base64').toString()
+  assert.match(normalized,/<path d=/)
+  assert.ok(!normalized.includes('stylesheet'))
+  assert.match(states[1],/^data:image\/gif;base64,/)
+  assert.equal(states[2],null)
+})
+
+test('typed condition-window and line records preserve source anchors, endpoints and source target', () => {
+  const wc=setRect(control('WC',54,37,u16(23)),8,[-12,40,60,90])
+  wc[39]=8
+  const dw=setRect(control('DW',61,15,Buffer.of(0)),7,[88,76,88,10])
+  const bad=Buffer.from(wc);bad[39]=1
+  const buf=fixture({records:[[wc,dw,bad],[]]})
+  const cs=prepareLayout(buf,readSections(buf)).groups.get(7)
+  assert.deepEqual(cs[0].conditionWindow,{target:23,off:cs[0].off+37,anchor:[-12,40]})
+  assert.deepEqual(cs[1].box,[88,10,89,76])
+  assert.deepEqual(cs[1].drawing.line,[88,76,88,10])
+  assert.equal(cs[2].conditionWindow,undefined)
 })

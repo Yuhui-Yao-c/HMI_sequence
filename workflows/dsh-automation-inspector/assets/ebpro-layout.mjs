@@ -1,5 +1,6 @@
 // Coordinates are signed window-local edges. The text resource contains font metrics.
 import { textHandleField } from './ebpro-format.mjs'
+import { readGraphics } from './ebpro-graphics.mjs'
 
 const sizes = {
   TX: [15, 26, 41, 45], TS: [99], FK: [79, 83, 91], BL: [69],
@@ -8,51 +9,11 @@ const sizes = {
   AE: [133, 134, 135, 136], BG: [185], SP: [18],
   NE: [265, 266, 267, 268, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 286, 287, 289, 302, 305],
 }
-const graphicFields = { GP: 17, FK: 69, TS: 91, BL: 63, WL: 69 }
-const pngSignature = Buffer.from([137,80,78,71,13,10,26,10])
-
+const extendedBoxes = { BK:[[21],9], YS:[[57],9], DC:[[38],9], MT:[[157],9], QR:[[43],9], CE:[[101],9], ap:[[204],11], WP:[[42],8], WC:[[41,42,53,54],8] }
+const graphicFields = { GP: 17, FK: 69, TS: 91, BL: 63, WL: 69, MV: 74, SW: 113, MS: 93, OL: 100 }
 function edges(buf, pos) {
   const rect = [0,2,4,6].map(i => buf.readInt16LE(pos + i))
   return rect[2] > rect[0] && rect[3] > rect[1] ? rect : null
-}
-
-// A candidate must consume the entire counted GL/BE pool up to the next section.
-function graphicPool(buf, start) {
-  const count = buf.readUInt16LE(start + 2), pool = []
-  let p = start + 4
-  for (let i = 0; i < count; i++) {
-    if (p + 4 > buf.length || buf.toString('latin1', p, p + 2) !== 'BE') return null
-    const states = buf.readUInt16LE(p + 2)
-    p += 4
-    let initial = null
-    for (let state = 0; state < states; state++) {
-      if (p + 10 > buf.length || buf.readUInt32LE(p + 2) !== 0) return null
-      const type = buf.toString('latin1', p, p + 2), size = buf.readUInt32LE(p + 6)
-      const from = p + 10, end = from + size
-      if (!['PN','BP','GF','VG'].includes(type) || end > buf.length) return null
-      if (state === 0 && type === 'PN' && size >= 24 && buf.subarray(from, from + 8).equals(pngSignature)) {
-        initial = { from, end, mime: 'image/png' }
-      }
-      if (state === 0 && type === 'BP' && size >= 26 && buf.toString('latin1', from, from + 2) === 'BM' && buf.readUInt32LE(from + 2) === size) {
-        initial = { from, end, mime: 'image/bmp' }
-      }
-      p = end
-    }
-    pool.push(initial)
-  }
-  return buf.toString('latin1', p, p + 2) === 'sl' ? pool : null
-}
-
-function readGraphics(buf) {
-  let result = null
-  for (let p = buf.indexOf('GL'); p >= 0; p = buf.indexOf('GL', p + 2)) {
-    if (buf.toString('latin1', p + 4, p + 6) !== 'BE') continue
-    const candidate = graphicPool(buf, p)
-    if (!candidate) continue
-    if (result) return null
-    result = candidate
-  }
-  return result
 }
 
 function readGrid(buf, c, rect) {
@@ -142,29 +103,55 @@ function navigation(buf, records, known) {
 
 export function prepareLayout(buf, sections) {
   const windows = sections.runtime?.windows || new Map()
-  const groups = new Map(), images = {}, pool = windows.size ? readGraphics(buf) : null
+  const groups = new Map(), pool = windows.size ? readGraphics(buf) : null
+  const images = {}, frameImages = {}
+  for (const [id,states] of (pool || []).entries()) {
+    if (states[0]) images[id] = states[0]
+    if (states.length > 1) frameImages[id] = states.slice(1)
+  }
   for (const w of windows.values()) {
     w.underlays = [10,12,14].map(i => buf.readUInt16LE(w.off+i)).filter(id => id !== 0 && id !== w.id && windows.has(id))
     groups.set(w.id, [])
   }
   for (const c of sections.controls) {
     groups.get(c.windowId).push(c)
-    if (c.type === 'TB' && c.size >= 75) {
+    if (c.type === 'WA' && c.size === 38 && buf[c.off+28] === 0) {
+      windows.get(c.windowId).background = buf.toString('hex',c.off+25,c.off+28)
+    }
+    if (c.type === 'DW' && [57,61].includes(c.size) && buf[c.off+15] === 0) {
+      const points = [7,9,11,13].map(i => buf.readInt16LE(c.off+i))
+      const [x,y,r,b] = points
+      c.drawing = {line:points,stroke:buf.toString('hex',c.off+19,c.off+22),width:Math.max(1,buf[c.off+18])}
+      c.box = [Math.min(x,r),Math.min(y,b),Math.max(x,r)+(x===r?1:0),Math.max(y,b)+(y===b?1:0)]
+    } else if (c.type === 'TB' && c.size >= 75) {
       const rect = edges(buf, c.off + 9)
       const grid = rect && readGrid(buf, c, rect)
       if (grid) { c.box = rect; c.grid = grid }
     } else {
       let field = sizes[c.type]?.includes(c.size) ? 7 : null
+      if (extendedBoxes[c.type]?.[0].includes(c.size)) field = extendedBoxes[c.type][1]
       if (c.type === 'CB' && textHandleField(buf,c) !== null) field = 9
       if (c.type === 'OV' && c.size === 263 && buf[c.off+6] === 255 && buf.readUInt16LE(c.off+7) === 2) field = 9
       const rect = field !== null ? edges(buf, c.off + field) : null
       if (rect) c.box = rect
     }
-    if (!c.box || !pool || graphicFields[c.type] === undefined) continue
-    const index = buf.readUInt16LE(c.off + graphicFields[c.type]), frame = pool[index]
-    if (!frame) continue
-    c.graphic = index
-    images[index] ??= 'data:' + frame.mime + ';base64,' + buf.toString('base64',frame.from,frame.end)
+    if (c.type === 'DW' && c.size === 57 && c.box && buf[c.off+15] === 1) {
+      c.drawing = {stroke:buf.toString('hex',c.off+19,c.off+22),width:buf[c.off+18],
+        fill:buf.toString('hex',c.off+27,c.off+30),transparency:buf[c.off+16]}
+    }
+    if (c.type === 'WC' && c.box && buf[c.off+39] === 8) {
+      const target = buf.readUInt16LE(c.off+37)
+      if (windows.has(target)) c.conditionWindow = {target,off:c.off+37,anchor:c.box.slice(0,2)}
+    }
+    if (!c.box || !pool) continue
+    let field = graphicFields[c.type]
+    if (c.type === 'CB') {
+      const handle = textHandleField(buf,c)
+      if (handle !== null) field = handle-5
+    }
+    if (field === undefined || field+2 > c.size+2) continue
+    const index = buf.readUInt16LE(c.off+field)
+    if (pool[index]?.some(Boolean)) c.graphic = index
   }
   for (const list of groups.values()) {
     const byType = new Map()
@@ -176,5 +163,7 @@ export function prepareLayout(buf, sections) {
     for (const c of byType.get('TB') || []) if (c.grid) linkCells(c, byType, cellOwners)
     navigation(buf, list, windows)
   }
-  return { windows, groups, images, graphicCount:pool?.length ?? null }
+  return { windows, groups, images, frameImages, graphicCount:pool?.length ?? null,
+    graphicStates:pool?.reduce((n,states) => n+states.length,0) ?? null,
+    decodedStates:pool?.reduce((n,states) => n+states.filter(Boolean).length,0) ?? null }
 }

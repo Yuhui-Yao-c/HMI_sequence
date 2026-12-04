@@ -63,9 +63,9 @@ function performAction(action) {
     $('demoStatus').textContent = '目标窗口缺少已核实的画布尺寸。'
     return
   }
-  if (kind === '同址条件显示') {
+  if (kind === '同址条件显示' || kind === '条件窗口预览') {
     demoMenu = demoMenu?.target === target ? null : action
-    renderDemo(demoMenu ? '已在本地预览显示条件成立时的菜单。' : '')
+    renderDemo(demoMenu ? '当前为条件成立时的窗口预览。' : '')
   } else if (kind === '弹出窗口') {
     demoMenu = null
     if (topWindow().id !== target) demoPopups.push(target)
@@ -88,14 +88,17 @@ function showBindings(owner,c) {
 
 function activateRegion(entries) {
   const {owner,c} = entries[0]
-  if (entries.length === 1 && !c.nav?.length) { showBindings(owner,c); return }
-  if (entries.length === 1 && c.nav.length === 1) { performAction(c.nav[0]); return }
+  const preview = $('sampleMode').checked
+  if (preview && entries.length === 1) { editSample(owner,c); return }
+  if (!preview && entries.length === 1 && !c.nav?.length) { showBindings(owner,c); return }
+  if (!preview && entries.length === 1 && c.nav.length === 1) { performAction(c.nav[0]); return }
   const choices = $('demoChoices'), dialog = $('demoDialog')
   choices.replaceChildren()
   $('demoReason').textContent = entries.length > 1 ? '同一位置有多个控件，请选择要预览的记录' : '此按钮有多条窗口动作，请选择一条预览'
   function option(label,action) { button(choices,label,() => { dialog.close(); action() }) }
   for (const {owner,c} of entries) {
     const suffix = '（#'+owner+' 控件 '+c.n+'）'
+    if (preview) { option((caption(c) || c.t)+suffix,() => editSample(owner,c)); continue }
     if (c.nav?.length) for (const a of c.nav) {
       option(a.kind+(a.target == null ? '' : ' · '+winName(a.target))+suffix,() => performAction(a))
     } else option((caption(c) || '查看绑定')+suffix,() => showBindings(owner,c))
@@ -118,15 +121,20 @@ function drawHit(view,w,entries) {
 }
 
 function demoSurface(view,w,active) {
-  const layers = [...w.underlays.map(id => winMap.get(id)).filter(Boolean),w]
+  const layers = windowLayers(w)
   const graphics = svg('g',{'aria-hidden':'true','pointer-events':'none'},view)
   drawWindow(graphics,w,layers,false)
+  if (commonWindow && !layers.includes(commonWindow) && w.width===commonWindow.width && w.height===commonWindow.height) {
+    for (const c of commonWindow.controls) if (c.gate!=null && c.b && samples.has(commonWindow.id+'/'+c.n)) controlDrawing(graphics,commonWindow.id,c,false)
+  }
   if (!active) return
   // Put actual actions over passive text, images and table cells at the same coordinates.
   const regions = new Map()
   for (const layer of layers) {
     for (const c of layer.controls) {
-      if (!c.b || !(c.nav?.length || (['TS','CB'].includes(c.t) && c.tags?.length))) continue
+      if (!c.b) continue
+      const usable = $('sampleMode').checked ? canSample(c) : c.nav?.length || (['TS','CB'].includes(c.t) && c.tags?.length)
+      if (!usable) continue
       const key = c.b.join(',')
       if (!regions.has(key)) regions.set(key,[])
       regions.get(key).push({owner:layer.id,c})
@@ -153,6 +161,7 @@ function renderDemo(message = '') {
   $('demoChoices').replaceChildren()
   $('demoTitle').textContent = [winName(w.id),...demoPopups.map(winName),...(demoMenu?[winName(demoMenu.target)]:[])].join(' › ')
   $('demoStatus').textContent = message
+  projectNotice(demoMenu ? winMap.get(demoMenu.target) : active)
   board.replaceChildren()
   board.style.setProperty('--screen-width',w.width+'px')
   board.style.setProperty('--screen-fit',(76*w.width/w.height)+'vh')
@@ -180,5 +189,5 @@ $('demoCancel').onclick = () => $('demoDialog').close()
 $('demoMarks').onchange = e => $('demoBoard').classList.toggle('marked',e.target.checked)
 $('demoZoom').onchange = e => $('demoBoard').classList.toggle('zoom',e.target.checked)
 document.addEventListener('keydown',e => {
-  if (e.key === 'Escape' && !$('demoPanel').hidden && !$('demoDialog').open && (demoMenu || demoPopups.length)) { e.preventDefault(); demoBack() }
+  if (e.key === 'Escape' && !$('demoPanel').hidden && !document.querySelector('dialog[open]') && (demoMenu || demoPopups.length)) { e.preventDefault(); demoBack() }
 })

@@ -8,7 +8,7 @@ function tagPoint(name) {
 
 export const evidenceNames = {
   direct:'同控件原文', shared:'多个主字段共用控件文字', auxiliary:'附加字段共用控件文字', lamp:'右侧相邻文字（推定）',
-  combo:'组合键动作字段', condition:'窗口条件字段',
+  combo:'组合键动作字段', condition:'窗口条件字段', displayCondition:'文字显示条件字段',
   pointText:'同一表格行及点号', pointList:'点表承载控件', event:'事件引用', binding:'仅有控件绑定',
   auxBinding:'仅有附加字段绑定', unused:'未见已支持字段引用',
 }
@@ -120,6 +120,7 @@ export function buildVariables(sections, layout, objects) {
         const actions = c.tagRefs.filter(r => r.index === index && r.opcode !== undefined)
         if (c.type === 'EL') { mode = 'event'; source = c }
         else if (c.type === 'WC') mode = 'condition'
+        else if (c.displayCondition) { mode = 'displayCondition'; source = c }
         else if (actions.length) { mode = 'combo'; if (c.textUse === 'display') source = c }
         else if (carrier.has(c)) mode = 'pointList'
         else if (c.textUse === 'display' && labels.has(c.textHandle)) {

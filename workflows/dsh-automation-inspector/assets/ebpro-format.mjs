@@ -280,6 +280,11 @@ function resolveControls(buf, controls, handles, tags) {
       const actions = comboActions(buf,ctrl)
       if (actions) ctrl.comboActions = actions
     }
+    if (type === 'TX' && size === 41 && buf.readUInt32LE(off+17) === 2 &&
+        [3,11].includes(buf[off+21]) && ['000400','020600'].includes(buf.toString('hex',off+22,off+25))) {
+      ctrl.displayCondition = {field:22}
+      if (tags) readTagRef(buf,tags,ctrl,22)
+    }
     if (!tags) continue
     const layout = extraAddressLayouts[type]
     const fields = layout?.sizes.includes(size) ? layout.fields : addressFields[type] || []
