@@ -2,6 +2,18 @@
 
 最初用 DSH Web 0.2.2-rc.5 和仓库内的 `dsh-plc-decode` 0.3.1 解析了 `source/mt8000/project`。工程取自提交 `5e9d241`，共 17,757,107 字节，SHA-256 为 `a6358a1e2cba23a4e8c9052578bb298e841b5d7f6c46af42435bb42b7198560e`。输入是威纶通编译运行文件，测试使用内容相同的 `.exob` 副本。[被测工程](../../source/mt8000/project)
 
+## 0.3.2-hmi.4 窗口操作演示
+
+解码报告中的「操作演示」支持原位置点击、底层窗口按钮、返回上一页及弹窗叠加。底部条件菜单按 WC 记录中的坐标预览。菜单 28 的「运行状态」有两个同位置的组合键，分别指向 118 和 120，演示时可选择目标。固定弹窗按画布尺寸居中，设备按钮显示工程绑定。
+
+在仓库根目录可导出直接打开演示的单个 HTML。文件预置「工位手动操作界面」「步序诊断」「运行状态」三个起点，包含画面和图形资源。
+
+```bash
+python reports/mt8000/export_demo.py local-run/result/窗口与变量.html local-run/MT8000_页面操作演示.html
+```
+
+浏览器回归使用 Playwright 和 Chromium，命令为 `python reports/mt8000/test_navigation.py local-run/MT8000_页面操作演示.html`。可用 `--chromium` 指定浏览器路径。
+
 ## 0.3.2-hmi.3 窗口与变量
 
 在仓库根目录运行 `/hmi-decode source/mt8000/project local-run/result`，打开 `local-run/result/窗口与变量.html`。选择窗口可看原始画布尺寸、底层页面、表格和各控件的位置。切换到「变量与点位」可查完整变量名、中文或 I/O 点号，查询结果可以跳回并框选源控件。

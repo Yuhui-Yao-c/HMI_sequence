@@ -240,7 +240,7 @@ test('window-local signed geometry, inherited windows, bounded FK and CB action 
     const actions = concat([u16(1),u32(1),u32(1),u32(1),u16(op),u16(10),u32(payload.length),payload,u32(0)])
     return setRect(control('CB',35 + actions.length - 2,35,actions),9,[30,20,50,40])
   }
-  const wc = control('WC',41,16,address)
+  const wc = setRect(control('WC',41,16,address),8,[0,883,1914,980])
   u16(23).copy(wc,37)
   wc[39] = 8
   const fixed = combo(300,Buffer.of(1,0,0,23,0)), conditional = combo(102,concat([u16(1),address]))
@@ -260,6 +260,7 @@ test('window-local signed geometry, inherited windows, bounded FK and CB action 
   assert.ok(!cs[5].navigation && !cs[5].box)
   assert.equal(cs[6].navigation[0].target,23)
   assert.deepEqual([cs[7].navigation[0].kind,cs[7].navigation[0].conditionOff],['同址条件显示',cs[8].off])
+  assert.deepEqual(cs[7].navigation[0].anchor,[0,883])
   assert.equal(cs[9].navigation,undefined)
   assert.equal(layout.groups.get(23)[2].navigation,undefined)
 })

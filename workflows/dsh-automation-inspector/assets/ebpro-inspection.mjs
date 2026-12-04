@@ -88,6 +88,8 @@ export function inspectionFiles(buf, sections, objects, name, encodeTsv) {
     }), images:layout.images,
   }
   const template = readFileSync(new URL('./ebpro-viewer.html',import.meta.url),'utf8')
-  files.set('窗口与变量.html',template.replace('/*__PROJECT_DATA__*/null',() => JSON.stringify(model).replace(/</g,'\\u003c')))
+  const demo = readFileSync(new URL('./ebpro-demo.js',import.meta.url),'utf8')
+  files.set('窗口与变量.html',template.replace('/*__DEMO_SCRIPT__*/',() => demo)
+    .replace('/*__PROJECT_DATA__*/null',() => JSON.stringify(model).replace(/</g,'\\u003c')))
   return { files, counts }
 }

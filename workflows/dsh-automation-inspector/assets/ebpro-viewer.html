@@ -4,9 +4,38 @@
 <title>HMI 窗口与变量</title>
 <style>
 :root{font:15px/1.5 system-ui,"Microsoft YaHei",sans-serif;color:#20343b;background:#f3f6f6;--edge:#cdd8d9;--accent:#086459}*{box-sizing:border-box}body{margin:0}header{display:flex;align-items:center;gap:22px;flex-wrap:wrap;padding:14px 24px;background:#183c3b;color:white}h1{font-size:21px;margin:0}h2{font-size:20px;margin:0 0 8px}h3{font-size:15px;margin:15px 0 6px;color:#305458}header nav{display:flex;gap:6px}button,input,select{font:inherit}button{cursor:pointer;color:var(--accent);background:#fff;border:1px solid var(--edge);border-radius:4px;padding:4px 10px;text-align:left}button:hover,button.active{border-color:var(--accent);background:#e2f2ed}header button{background:transparent;color:#edf6f5;border-color:#82a09c}header button.active{background:#edf6f5;color:#164d43}input[type=search],select{width:100%;border:1px solid #afc0bf;background:white;border-radius:4px;padding:7px;color:inherit}main{display:grid;grid-template-columns:minmax(220px,260px) minmax(0,1fr);min-height:calc(100vh - 67px)}aside{border-right:1px solid var(--edge);background:#f9fbfa;padding:16px 12px;min-width:0}#list{max-height:72vh;overflow:auto}.row{display:block;width:100%;border:0;border-bottom:1px solid #e1e8e7;border-radius:0;background:transparent;padding:7px;overflow-wrap:anywhere}.row small{display:block;font-size:12px;color:#50676a}article{padding:17px 20px;min-width:0}.card{background:#fff;border:1px solid var(--edge);padding:12px;margin:12px 0;border-radius:5px;overflow-wrap:anywhere}.toolbar,.links{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.note,small{color:#53686b;font-size:13px}.mono,code{font-family:ui-monospace,Consolas,monospace;overflow-wrap:anywhere}.canvas{background:#e8edee;border:1px solid var(--edge);margin:8px 0;overflow:auto}.canvas svg{display:block;width:100%;max-height:68vh;min-height:160px}.canvas [role=button]{cursor:pointer}.canvas [role=button]:hover>rect.hit{stroke:#078986;stroke-width:2}.hit{fill:transparent;pointer-events:all}.pick{stroke:#b54414;fill:none;pointer-events:none;stroke-width:3;vector-effect:non-scaling-stroke}.info{white-space:pre-wrap;overflow-wrap:anywhere}.record{padding:8px 0;border-bottom:1px solid #e1e8e7;overflow-wrap:anywhere}.results{max-height:52vh;overflow:auto}.lookup{margin:8px 0;max-width:680px}summary{cursor:pointer;color:var(--accent)}[hidden]{display:none!important}@media(max-width:780px){header{gap:8px;padding:10px}main{display:block}aside{border-right:0;border-bottom:1px solid var(--edge)}#list{max-height:18vh}article{padding:10px}.canvas svg{max-height:none}}
-</style></head><body>
-<header><h1>HMI 窗口与变量</h1><nav aria-label="查询方式"><button id="winTab">窗口</button><button id="tagTab">变量与点位</button></nav></header>
-<main><aside><input id="query" type="search" aria-label="搜索"><p id="total" class="note" aria-live="polite"></p><div id="list"></div></aside><article id="content" aria-live="polite"></article></main>
+#demoPanel{max-width:1540px;margin:auto;padding:16px clamp(10px,2.4vw,36px) 24px}
+.demo-tools,.demo-heading,.demo-examples{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.demo-heading{justify-content:space-between;margin:12px 0 6px}.demo-heading h2{margin:0;font-size:clamp(15px,1.6vw,22px)}
+.demo-tools select{width:min(290px,100%);padding:4px 7px}.demo-tools label{display:inline-flex;align-items:center;gap:4px;font-size:14px}
+.demo-examples{margin-bottom:9px}.demo-examples button{border-radius:12px;padding:2px 12px}
+#demoPanel button:disabled{color:#718180;background:#edf1ef;border-color:#d6dfdc;cursor:default}
+#demoBoard{width:100%;overflow:auto;background:#dce3e4;border:1px solid #b6c4c6}
+#demoBoard>svg{display:block;width:min(100%,var(--screen-fit));height:auto;margin:auto;overflow:hidden}
+#demoBoard.zoom>svg{width:max(100%,var(--screen-width))}
+.demo-hit{fill:transparent;pointer-events:all;cursor:pointer;vector-effect:non-scaling-stroke;outline:none}
+#demoBoard.marked .demo-hit{stroke:#007c83;stroke-width:1.5px;stroke-dasharray:5 3;fill:#007c8310}
+#demoBoard .demo-hit:focus-visible,#demoBoard .demo-hit:hover{stroke:#00656a;stroke-width:2.5px;stroke-dasharray:none;fill:#00959125}
+#demoStatus{margin:0;font-size:14px;color:#264f53;overflow-wrap:anywhere}
+#demoDialog{max-width:min(520px,92vw);padding:18px 22px;color:#20343b;border:1px solid #819998;border-radius:6px}
+#demoDialog::backdrop{background:#102a3370}#demoDialog h3{margin:0 0 8px}#demoChoices{display:grid;gap:6px;margin:10px 0}
+#demoPanel .note{margin:7px 0}#demoTitle:focus{outline:none}
+@media(max-width:780px){#demoPanel{padding:10px}.demo-tools,.demo-heading,.demo-examples{gap:6px 8px}#demoBoard:not(.zoom)>svg{width:100%}}
+</style></head><body data-demo-start="" data-demo-examples="">
+<header><h1>HMI 窗口与变量</h1><nav aria-label="查看方式"><button id="winTab">窗口</button><button id="tagTab">变量与点位</button><button id="demoTab">操作演示</button></nav></header>
+<main id="inspectPanel"><aside><input id="query" type="search" aria-label="搜索"><p id="total" class="note" aria-live="polite"></p><div id="list"></div></aside><article id="content" aria-live="polite"></article></main>
+<section id="demoPanel" aria-label="窗口操作演示" hidden>
+  <div class="demo-examples" id="demoExamples" hidden><span>示例起点</span></div>
+  <div class="demo-tools">
+    <label>起点 <select id="demoStart"></select></label>
+    <button id="demoBack">返回上一步</button><button id="demoClose" hidden>关闭弹窗</button>
+    <label><input id="demoMarks" type="checkbox">标出可点区域</label><label><input id="demoZoom" type="checkbox">放大画面</label>
+  </div>
+  <div class="demo-heading"><h2 id="demoTitle" tabindex="-1"></h2><p role="status" id="demoStatus"></p></div>
+  <dialog id="demoDialog" aria-labelledby="demoReason"><h3 id="demoReason"></h3><div id="demoChoices"></div><button id="demoCancel">取消</button></dialog>
+  <div id="demoBoard"></div>
+  <p class="note">点击画面中的原按钮可切页或打开弹窗。条件菜单可在本地预览，设备按钮可查看已解析的绑定，数值框用 — 占位。</p>
+</section>
 <script>
 'use strict'
 const data=/*__PROJECT_DATA__*/null
@@ -60,7 +89,13 @@ function list(){
   for(const item of hits.slice(0,limit)){const b=button(dst,item.label,item.fn,'row'+(item.active?' active':''));if(item.sub)add(b,'small',item.sub)}
   if(hits.length>limit)button(dst,'显示更多',()=>{limit+=100;list()})
 }
-function setMode(next){queries[mode]=$('query').value;mode=next;limit=80;$('query').value=queries[mode];$('query').placeholder=mode==='window'?'窗口编号或名称':'PLC 标签、中文或 I/O 点号';$('winTab').classList.toggle('active',mode==='window');$('tagTab').classList.toggle('active',mode==='variable');list()}
+function setMode(next){
+  $('demoPanel').hidden=true;$('inspectPanel').hidden=false;$('demoTab').classList.remove('active')
+  queries[mode]=$('query').value;mode=next;limit=80
+  $('query').value=queries[mode];$('query').placeholder=mode==='window'?'窗口编号或名称':'PLC 标签、中文或 I/O 点号'
+  $('winTab').classList.toggle('active',mode==='window');$('tagTab').classList.toggle('active',mode==='variable')
+  list()
+}
 function openWindow(id,owner,ordinal,remember=false){
   if(!winMap.has(id))return
   if(remember&&current!==id)historyStack.push(current)
@@ -92,13 +127,13 @@ function details(parent,id,c){
     else add(panel,'div',n.kind+'（目标取决于运行时窗口栈）')
   }}
 }
-function controlDrawing(parent,id,c){
-  const [l,t,r,b]=c.b,w=r-l,h=b-t,g=svg('g',{'data-owner':id,'data-control':c.n,role:'button','aria-label':c.t+' #'+c.n},parent)
-  const title=svg('title',{},g);title.textContent=winName(id)+' · '+c.t+' #'+c.n
+function controlDrawing(parent,id,c,inspect){
+  const [l,t,r,b]=c.b,w=r-l,h=b-t,g=svg('g',inspect?{'data-owner':id,'data-control':c.n,role:'button','aria-label':c.t+' #'+c.n}:{},parent)
+  if(inspect)svg('title',{},g).textContent=winName(id)+' · '+c.t+' #'+c.n
   const rect={x:l,y:t,width:w,height:h}
   if(c.g!=null)svg('image',{...rect,href:data.images[c.g],preserveAspectRatio:'none'},g)
   else if(c.grid){
-    if(!transparentTables)svg('rect',{...rect,fill:'#f7f9f9'},g)
+    if(!inspect||!transparentTables)svg('rect',{...rect,fill:'#f7f9f9'},g)
     for(const x of c.grid[0])svg('line',{x1:l+x,y1:t,x2:l+x,y2:b,stroke:'#879795','stroke-width':1},g)
     for(const y of c.grid[1])svg('line',{x1:l,y1:t+y,x2:r,y2:t+y,stroke:'#879795','stroke-width':1},g)
   }
@@ -110,8 +145,19 @@ function controlDrawing(parent,id,c){
     const text=svg('text',{x:(l+r)/2,'text-anchor':'middle',fill:'#172f33',stroke:'#fff','stroke-width':Math.min(2,size*.065),'paint-order':'stroke','pointer-events':'none','font-size':size},g)
     lines.forEach((line,i)=>{svg('tspan',{x:(l+r)/2,y:(t+b)/2+(i-(lines.length-1)/2)*size*1.1+size*.33},text).textContent=line})
   }
-  svg('rect',{...rect,class:'hit'},g)
-  g.onclick=()=>choose(id,c.n)
+  if(inspect){svg('rect',{...rect,class:'hit'},g);g.onclick=()=>choose(id,c.n)}
+}
+function drawWindow(view,w,layers,inspect){
+  svg('rect',{x:0,y:0,width:w.width,height:w.height,fill:'#fff',stroke:'#98aaaa'},view)
+  for(const layer of layers){
+    const items=layer.controls.filter(c=>c.b)
+    const children=new Set(items.flatMap(c=>c.grid?.[2]||[]))
+    for(const c of items){
+      if(children.has(c.n))continue
+      controlDrawing(view,layer.id,c,inspect)
+      for(const n of c.grid?.[2]||[])controlDrawing(view,layer.id,layer.controls[n],inspect)
+    }
+  }
 }
 function windowView(){
   const dst=$('content');dst.replaceChildren();const w=winMap.get(current)
@@ -131,16 +177,7 @@ function windowView(){
     let l=0,t=0,r=w.width,b=w.height
     if(overflow)for(const layer of layers)for(const c of layer.controls)if(c.b){l=Math.min(l,c.b[0]);t=Math.min(t,c.b[1]);r=Math.max(r,c.b[2]);b=Math.max(b,c.b[3])}
     const view=svg('svg',{viewBox:[l,t,r-l,b-t].join(' '),role:'group','aria-label':winName(w.id)+' 静态布局'},area)
-    svg('rect',{x:0,y:0,width:w.width,height:w.height,fill:'#fff',stroke:'#98aaaa'},view)
-    for(const layer of layers){
-      const items=layer.controls.filter(c=>c.b)
-      const children=new Set(items.flatMap(c=>c.grid?.[2]||[]))
-      for(const c of items){
-        if(children.has(c.n))continue
-        controlDrawing(view,layer.id,c)
-        for(const n of c.grid?.[2]||[])controlDrawing(view,layer.id,layer.controls[n])
-      }
-    }
+    drawWindow(view,w,layers,true)
     if(selected){const sc=winMap.get(selected[0])?.controls[selected[1]]
       if(sc?.b){const [x,y,right,bottom]=sc.b;svg('rect',{x,y,width:right-x,height:bottom-y,class:'pick'},view)}}
   }else hint(dst,'此窗口缺少可核实的运行画布尺寸。')
@@ -192,9 +229,22 @@ function tagView(){
   const pts=tagPoints.get(index)||[]
   if(pts.length){add(dst,'h3','工程 I/O 点表');for(const p of pts){pointRow(dst,p);if(p.tags.length>1)hint(dst,'同点号对应多个标签，归属待核对。')}}
 }
+/*__DEMO_SCRIPT__*/
 $('query').oninput=()=>{limit=80;list()}
-$('winTab').onclick=()=>{setMode('window');windowView()}
+$('winTab').onclick=()=>{
+  if(!$('demoPanel').hidden){openWindow(demoMenu?.target??topWindow().id);return}
+  setMode('window');windowView()
+}
 $('tagTab').onclick=()=>{setMode('variable');point===null?tagView():pointView()}
 const initial=data.windows.find(w=>/^(首页|主画面|主页面|主界面)$/.test(w.name))||data.windows.find(w=>w.name&&w.controls.some(c=>c.b))||data.windows[0]
-current=initial?.id;setMode('window');windowView()
+current=initial?.id
+$('demoTab').disabled=!data.windows.some(canPlay)
+function openReport(){
+  const requestedDemo=/^#demo(?:\/(\d+))?$/.exec(location.hash)
+  if((requestedDemo||document.body.dataset.demoStart)&&!$('demoTab').disabled){
+    showDemo(Number(requestedDemo?.[1]||document.body.dataset.demoStart||current))
+  }else{setMode('window');windowView()}
+}
+window.addEventListener('hashchange',openReport)
+openReport()
 </script></body></html>

@@ -113,7 +113,8 @@ function navigation(buf, records, known) {
     if (c.type !== 'WC' || c.size !== 41 || buf[c.off+39] !== 8 || buf.toString('hex',c.off+16,c.off+20) !== '000400ff') continue
     const address = buf.toString('hex',c.off+16,c.off+37)
     const target = buf.readUInt16LE(c.off+37)
-    conditions.set(address, conditions.has(address) ? null : { target, conditionOff:c.off, targetOff:c.off+37 })
+    const anchor = edges(buf,c.off+8)?.slice(0,2)
+    conditions.set(address, conditions.has(address) ? null : { target, conditionOff:c.off, targetOff:c.off+37, anchor })
   }
   for (const c of records) {
     if (c.type === 'FK' && sizes.FK.includes(c.size)) {
